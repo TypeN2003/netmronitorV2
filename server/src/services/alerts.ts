@@ -12,14 +12,23 @@ export type AlertSeverity = 'critical' | 'warning' | 'info';
 export const ALERT_CATEGORY = {
   resource: 'High Resource Exhaustion',
   unreachable: 'Device Unreachable',
+  // Answers ICMP ping but not SNMP: the box is up, the agent / community / ACL is not (ทก. 2.4.2.1-2)
+  snmpSilent: 'SNMP Not Responding',
   portDown: 'Port State Change',
+  temperature: 'High Temperature',
+  traffic: 'High Traffic',
+  apDown: 'Access Point Down',
 } as const;
 
 /** Thai copy for the categories the collector raises, used by alertText(alert, lang). */
 const CATEGORY_TH: Record<string, string> = {
   [ALERT_CATEGORY.resource]: 'ทรัพยากรเครื่องใช้งานสูงเกินเกณฑ์',
   [ALERT_CATEGORY.unreachable]: 'ติดต่ออุปกรณ์ไม่ได้',
-  [ALERT_CATEGORY.portDown]: 'สถานะพอร์ตเปลี่ยนแปลง',
+  [ALERT_CATEGORY.snmpSilent]: 'Ping ได้แต่ SNMP ไม่ตอบ',
+  [ALERT_CATEGORY.portDown]: 'พอร์ตเชื่อมต่อหลุด (Down)',
+  [ALERT_CATEGORY.temperature]: 'อุณหภูมิอุปกรณ์สูงเกินเกณฑ์',
+  [ALERT_CATEGORY.traffic]: 'ปริมาณทราฟฟิกสูงเกินเกณฑ์',
+  [ALERT_CATEGORY.apDown]: 'จุดกระจายสัญญาณไร้สายไม่ตอบ (Down)',
 };
 
 export interface RaiseAlertInput {
@@ -27,6 +36,8 @@ export interface RaiseAlertInput {
   deviceIp: string;
   severity: AlertSeverity;
   category: string;
+  /** A port name or "VLAN 30" when the alert is about part of the device; omit for the device itself. */
+  subject?: string;
   message: string;
   messageTh?: string;
 }
@@ -42,6 +53,7 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
     where: {
       deviceName: input.deviceName,
       category: input.category,
+      subject: input.subject ?? null,
       status: { not: 'resolved' },
     },
     select: { id: true },
@@ -57,6 +69,7 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
       deviceIp: input.deviceIp,
       severity: input.severity,
       category: input.category,
+      subject: input.subject ?? null,
       message: input.message,
       categoryTh: CATEGORY_TH[input.category],
       messageTh: input.messageTh,
@@ -76,7 +89,7 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
   // Fire and forget on every channel: a notification must never hold up or fail
   // the poll cycle, and one channel failing must not stop the others.
   const payload = {
-    deviceName: alert.deviceName,
+    deviceName: alert.subject ? `${alert.deviceName} ${alert.subject}` : alert.deviceName,
     deviceIp: alert.deviceIp,
     severity: alert.severity as AlertSeverity,
     category: alert.category,
@@ -94,14 +107,20 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
 /**
  * Close every open alert a device has in one category, e.g. when it answers SNMP
  * again or drops back under the CPU threshold.
+ *
+ * `subject` narrows it to one port / VLAN; leave it out for the device-level alert.
+ * `options.notify: false` closes the alert without the "back to normal" Telegram / email,
+ * for a partial recovery (e.g. ping answers again but SNMP is still silent).
  */
 export const autoResolveAlerts = async (
   deviceName: string,
   category: string,
-  reason: string
+  reason: string,
+  subject?: string,
+  options: { notify?: boolean } = {}
 ): Promise<number> => {
   const open = await prisma.alert.findMany({
-    where: { deviceName, category, status: { not: 'resolved' } },
+    where: { deviceName, category, subject: subject ?? null, status: { not: 'resolved' } },
     select: { id: true, deviceIp: true },
   });
   if (open.length === 0) return 0;
@@ -128,18 +147,20 @@ export const autoResolveAlerts = async (
     host: deviceName,
     ip: open[0]?.deviceIp ?? '',
     tag: '%ALARM-5-AUTO_CLEARED',
-    message: `${open.length} alert(s) in "${category}" auto-resolved: ${reason}`,
+    message: `${open.length} alert(s) in "${category}"${subject ? ` (${subject})` : ''} auto-resolved: ${reason}`,
   });
 
   const recovery = {
-    deviceName,
+    deviceName: subject ? `${deviceName} ${subject}` : deviceName,
     deviceIp: open[0]?.deviceIp ?? '',
     category,
     categoryTh: CATEGORY_TH[category],
     reason,
   };
-  void notifyRecovery(recovery);
-  void emailRecovery(recovery);
+  if (options.notify !== false) {
+    void notifyRecovery(recovery);
+    void emailRecovery(recovery);
+  }
 
   return open.length;
 };

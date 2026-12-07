@@ -9,7 +9,10 @@ import type {
   AccessPoint,
   ClientSession,
   ConfigBackup,
+  ConfigTemplate,
+  DeviceStatusReason,
   DeviceType,
+  FloorPlan,
   IncidentAlert,
   NetworkDevice,
   PortInfo,
@@ -25,6 +28,8 @@ import type {
   User,
   UserPermissions,
   VlanInfo,
+  VlanPurpose,
+  VlanRule,
 } from '../types';
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '/api';
@@ -146,6 +151,10 @@ export interface BootstrapResponse {
   portsByDevice: Record<string, PortInfo[]>;
   vlans: VlanInfo[];
   accessPoints: AccessPoint[];
+  floors: FloorPlan[];
+  /** Empty for Viewers, like the other operator-only lists */
+  configTemplates: ConfigTemplate[];
+  vlanRules: VlanRule[];
   clients: ClientSession[];
   topologyNodes: TopologyNode[];
   topologyLinks: TopologyLink[];
@@ -163,7 +172,25 @@ export interface PollCycleSummary {
   reachable: number;
   failed: number;
   skipped: number;
-  devices: Array<{ id: string; name: string; ip: string; ok: boolean; error?: string; responseMs: number }>;
+  /** error / responseMs are left out for Viewer (device detail, ทก. 2.3.6.2.3). */
+  devices: Array<{ id: string; name: string; ip: string; ok: boolean; error?: string; responseMs?: number }>;
+}
+
+/** GET /api/devices/:id/status: the last cycle's ICMP + SNMP outcome, read from the database. */
+export interface DeviceStatusResponse {
+  id: string;
+  name: string;
+  ip: string;
+  status: NetworkDevice['status'];
+  /** null = not polled since the ICMP probe was added */
+  statusReason: DeviceStatusReason | null;
+  /** rttMs is Admin / Engineer only; a Viewer's response has no rttMs (ทก. 2.3.6.2.3) */
+  icmp: { alive: boolean | null; rttMs?: number | null };
+  snmp: { ok: boolean | null; rttMs?: number | null };
+  lastSeen: string;
+  lastPolledAt: string | null;
+  /** Admin / Engineer only */
+  lastError?: string | null;
 }
 
 /** Fields accepted when registering or editing a device. */
@@ -205,6 +232,47 @@ export type SnmpCredentials = Pick<
   | 'snmpV3PrivKey'
   | 'snmpV3Context'
 >;
+
+/** Fields accepted when adding or editing an access point. Up/Down is an ICMP ping, so only the IP is needed. */
+export interface AccessPointInput {
+  name: string;
+  ip: string;
+  mac?: string;
+  model?: string;
+  location?: string;
+  floorId?: string | null;
+  x?: number | null;
+  y?: number | null;
+  pollEnabled?: boolean;
+}
+
+export interface ApProbe {
+  up: boolean;
+  responseMs: number;
+  error?: string;
+}
+
+/** Where a VLAN lives; null floorId clears it */
+export interface VlanPlacementInput {
+  floorId?: string | null;
+  room?: string;
+  purpose?: VlanPurpose;
+}
+
+export interface VlanRuleInput {
+  name: string;
+  sortOrder?: number;
+  vlanFrom?: number | null;
+  vlanTo?: number | null;
+  subnetPrefix?: string;
+  nameContains?: string;
+  floorId?: string | null;
+  room?: string;
+  purpose?: VlanPurpose | '';
+}
+
+export type ConfigTemplateInput = Pick<ConfigTemplate, 'name' | 'content'> &
+  Partial<Pick<ConfigTemplate, 'description' | 'deviceType' | 'vendor' | 'format'>>;
 
 export interface TopologyPlacement {
   parentNodeId: string | null;
@@ -285,6 +353,8 @@ export const api = {
   devices: {
     list: () => request<NetworkDevice[]>('/devices'),
     get: (id: string) => request<NetworkDevice>(`/devices/${id}`),
+    /** Last cycle's ICMP + SNMP result. Any role; never triggers a poll. */
+    status: (id: string) => request<DeviceStatusResponse>(`/devices/${id}/status`),
     create: (input: DeviceInput & { topology?: TopologyPlacement }) =>
       request<NetworkDevice>('/devices', { method: 'POST', body: input }),
     update: (id: string, input: Partial<DeviceInput>) =>
@@ -305,6 +375,11 @@ export const api = {
     /** Writes ifAdminStatus on the real device. Needs a write credential. */
     setAdmin: (deviceId: string, portId: number, adminUp: boolean) =>
       request<PortInfo>(`/ports/${deviceId}/${portId}/admin`, { method: 'POST', body: { adminUp } }),
+    /** Moves an access port to another VLAN with an SNMP SET. Needs a write credential. */
+    setVlan: (deviceId: string, portId: number, vlan: number) =>
+      request<PortInfo>(`/ports/${deviceId}/${portId}/vlan`, { method: 'POST', body: { vlan } }),
+    setMonitored: (deviceId: string, portId: number, monitored: boolean) =>
+      request<PortInfo>(`/ports/${deviceId}/${portId}/monitored`, { method: 'PATCH', body: { monitored } }),
   },
 
   vlans: {
@@ -317,9 +392,19 @@ export const api = {
       dhcpTotal?: number;
       dhcpUsed?: number;
       description?: string;
-    }) => request<VlanInfo>('/vlans', { method: 'POST', body: input }),
-    update: (id: number, input: Partial<Omit<VlanInfo, 'id' | 'activePorts' | 'trafficRateMbps'>>) =>
-      request<VlanInfo>(`/vlans/${id}`, { method: 'PATCH', body: input }),
+    } & VlanPlacementInput) => request<VlanInfo>('/vlans', { method: 'POST', body: input }),
+    update: (
+      id: number,
+      input: Partial<Pick<VlanInfo, 'name' | 'subnet' | 'gateway' | 'description' | 'dhcpTotal' | 'dhcpUsed'>> &
+        VlanPlacementInput & { useRules?: boolean }
+    ) => request<VlanInfo>(`/vlans/${id}`, { method: 'PATCH', body: input }),
+    rules: () => request<VlanRule[]>('/vlans/rules'),
+    createRule: (input: VlanRuleInput) =>
+      request<{ rule: VlanRule; placed: number }>('/vlans/rules', { method: 'POST', body: input }),
+    updateRule: (id: string, input: Partial<VlanRuleInput>) =>
+      request<{ rule: VlanRule; placed: number }>(`/vlans/rules/${id}`, { method: 'PATCH', body: input }),
+    removeRule: (id: string) => request<{ success: true }>(`/vlans/rules/${id}`, { method: 'DELETE' }),
+    applyRules: () => request<{ placed: number }>('/vlans/rules/apply', { method: 'POST' }),
     remove: (id: number) => request<{ success: true }>(`/vlans/${id}`, { method: 'DELETE' }),
   },
 
@@ -334,10 +419,18 @@ export const api = {
     removeNode: (id: string) => request<{ success: true }>(`/topology/nodes/${id}`, { method: 'DELETE' }),
     saveLayout: (nodes: Array<{ id: string; x: number; y: number; isCollapsed?: boolean }>) =>
       request<{ nodes: TopologyNode[] }>('/topology/layout', { method: 'PUT', body: { nodes } }),
-    addLink: (source: string, target: string, linkType: TopologyLink['linkType']) =>
-      request<TopologyLink>('/topology/links', { method: 'POST', body: { source, target, linkType } }),
-    updateLink: (id: string, linkType: TopologyLink['linkType']) =>
-      request<TopologyLink>(`/topology/links/${id}`, { method: 'PATCH', body: { linkType } }),
+    /** Every node into its layer row, centred, children under their parent */
+    autoLayout: () => request<{ nodes: TopologyNode[] }>('/topology/auto-layout', { method: 'POST' }),
+    addLink: (
+      source: string,
+      target: string,
+      linkType: TopologyLink['linkType'],
+      ports: { sourcePort?: string; targetPort?: string } = {}
+    ) => request<TopologyLink>('/topology/links', { method: 'POST', body: { source, target, linkType, ...ports } }),
+    updateLink: (
+      id: string,
+      input: { linkType?: TopologyLink['linkType']; sourcePort?: string; targetPort?: string }
+    ) => request<TopologyLink>(`/topology/links/${id}`, { method: 'PATCH', body: input }),
     removeLink: (id: string) => request<{ success: true }>(`/topology/links/${id}`, { method: 'DELETE' }),
   },
 
@@ -428,8 +521,32 @@ export const api = {
   wireless: {
     accessPoints: () => request<AccessPoint[]>('/wireless/access-points'),
     clients: () => request<ClientSession[]>('/wireless/clients'),
-    reboot: (id: string) =>
-      request<{ success: true }>(`/wireless/access-points/${id}/reboot`, { method: 'POST' }),
+    floors: () => request<FloorPlan[]>('/wireless/floors'),
+    floorImage: (id: string) => request<{ imageData: string | null }>(`/wireless/floors/${id}/image`),
+    createFloor: (input: { building: string; name: string; sortOrder?: number; imageData?: string | null }) =>
+      request<FloorPlan>('/wireless/floors', { method: 'POST', body: input }),
+    updateFloor: (
+      id: string,
+      input: Partial<{ building: string; name: string; sortOrder: number; imageData: string | null }>
+    ) => request<FloorPlan>(`/wireless/floors/${id}`, { method: 'PATCH', body: input }),
+    removeFloor: (id: string) => request<{ success: true }>(`/wireless/floors/${id}`, { method: 'DELETE' }),
+    testPing: (ip: string) => request<ApProbe>('/wireless/access-points/test-ping', { method: 'POST', body: { ip } }),
+    createAccessPoint: (input: AccessPointInput) =>
+      request<AccessPoint>('/wireless/access-points', { method: 'POST', body: input }),
+    updateAccessPoint: (id: string, input: Partial<AccessPointInput>) =>
+      request<AccessPoint>(`/wireless/access-points/${id}`, { method: 'PATCH', body: input }),
+    probe: (id: string) =>
+      request<{ probe: ApProbe; accessPoint: AccessPoint }>(`/wireless/access-points/${id}/probe`, { method: 'POST' }),
+    removeAccessPoint: (id: string) =>
+      request<{ success: true }>(`/wireless/access-points/${id}`, { method: 'DELETE' }),
+  },
+
+  templates: {
+    list: () => request<ConfigTemplate[]>('/templates'),
+    create: (input: ConfigTemplateInput) => request<ConfigTemplate>('/templates', { method: 'POST', body: input }),
+    update: (id: string, input: Partial<ConfigTemplateInput>) =>
+      request<ConfigTemplate>(`/templates/${id}`, { method: 'PATCH', body: input }),
+    remove: (id: string) => request<{ success: true }>(`/templates/${id}`, { method: 'DELETE' }),
   },
 };
 
@@ -441,7 +558,13 @@ export type StreamEvent =
   | { type: 'alert'; at: string; alertId: string; severity: string; deviceName: string; message: string }
   | { type: 'device'; at: string; deviceId: string; action: 'created' | 'updated' | 'deleted' }
   | { type: 'syslog'; at: string; host: string; severity: string; message: string }
-  | { type: 'settings'; at: string };
+  | { type: 'settings'; at: string }
+  | { type: 'wireless'; at: string }
+  // Sent by the server heartbeat right before it closes the stream (ทก. 2.3.6.2.3)
+  | { type: 'session'; at: string; reason: SessionEndReason };
+
+/** Why the server closed the event stream for this account. */
+export type SessionEndReason = 'account_deleted' | 'account_suspended' | 'role_changed';
 
 /**
  * Subscribe to collector events so the UI updates the moment a poll finishes.
@@ -454,18 +577,26 @@ export type StreamEvent =
 export const subscribeToEvents = (
   token: string,
   onEvent: (event: StreamEvent) => void,
-  onError?: () => void
+  onError?: (closedForGood: boolean) => void
 ): (() => void) => {
   const source = new EventSource(`${BASE}/stream?token=${encodeURIComponent(token)}`);
 
   source.onmessage = message => {
+    let event: StreamEvent;
     try {
-      onEvent(JSON.parse(message.data) as StreamEvent);
+      event = JSON.parse(message.data) as StreamEvent;
     } catch {
       // ignore a malformed frame rather than tearing down the stream
+      return;
     }
+    // The server ends the stream after a session event. Close our side first, or
+    // EventSource would reconnect on its own and keep retrying with a stale session.
+    if (event.type === 'session') source.close();
+    onEvent(event);
   };
-  source.onerror = () => onError?.();
+  // readyState CLOSED = the browser gave up (an HTTP error such as 401 / 403 / 502)
+  // and will not reconnect; anything else is a transient drop it retries itself.
+  source.onerror = () => onError?.(source.readyState === EventSource.CLOSED);
 
   return () => source.close();
 };

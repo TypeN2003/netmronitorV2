@@ -137,7 +137,7 @@ export const BackupManager: React.FC = () => {
   const uniqueDeviceIdsBackedUp = new Set(backups.map(b => b.deviceId)).size;
   const totalStorageKb = backups.reduce((acc, b) => acc + (b.sizeKb || 12), 0);
   const lastBackupTimestamp =
-    settings.backupPolicy.lastGlobalBackup || (backups[0] ? backups[0].timestamp : 'N/A');
+    settings.backupPolicy?.lastGlobalBackup || (backups[0] ? backups[0].timestamp : 'N/A');
 
   // Filtered Archive List
   const filteredBackups = backups.filter(b => {

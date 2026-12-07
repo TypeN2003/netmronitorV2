@@ -16,6 +16,7 @@ import {
   Layers,
   CheckCircle2,
   XCircle,
+  Wifi,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -29,9 +30,8 @@ import {
   Bar,
   Legend,
 } from 'recharts';
-import { CPU_THRESHOLD, RAM_THRESHOLD } from '../context/NetworkDataContext';
 import { api } from '../services/api';
-import type { ResourcePoint, TrafficPoint } from '../types';
+import type { TrafficPoint } from '../types';
 
 export const DashboardPage: React.FC = () => {
   const { t, lang } = useLanguage();
@@ -39,6 +39,8 @@ export const DashboardPage: React.FC = () => {
     devices,
     alerts,
     vlans,
+    accessPoints,
+    settings,
     refreshTelemetry,
     isTelemetrySyncing,
     lastSyncAt,
@@ -52,14 +54,12 @@ export const DashboardPage: React.FC = () => {
   // An empty array means nothing has been polled yet, which the charts say out loud
   // instead of drawing an invented curve.
   const [trafficData, setTrafficData] = useState<TrafficPoint[]>([]);
-  const [resourceData, setResourceData] = useState<ResourcePoint[]>([]);
   const [historySamples, setHistorySamples] = useState<number | null>(null);
 
   const loadHistory = useCallback(async () => {
     try {
       const history = await api.telemetry.history({ hours: 6, points: 12 });
       setTrafficData(history.traffic);
-      setResourceData(history.resource);
       setHistorySamples(history.sampleCount);
     } catch {
       // The banner from connectionError already covers an unreachable collector
@@ -76,8 +76,23 @@ export const DashboardPage: React.FC = () => {
   const onlineDevices = devices.filter(d => d.status === 'online').length;
   const warningDevices = devices.filter(d => d.status === 'warning').length;
   const offlineDevices = devices.filter(d => d.status === 'offline').length;
-  const highCpuDevices = devices.filter(d => d.cpu >= CPU_THRESHOLD).length;
-  const highRamDevices = devices.filter(d => d.ram >= RAM_THRESHOLD).length;
+  // Same limits the collector uses, from the Settings page. A Viewer gets no percentages,
+  // only the server's overThreshold flags (ทก. 2.3.6.2.3)
+  const isOver = (d: (typeof devices)[number], metric: 'cpu' | 'ram', limit: number) => {
+    if (d.restricted) return d.overThreshold?.[metric] === true;
+    // snmp_silent / icmp_timeout: SNMP read nothing, the 0 sent is not a reading
+    if (d.status === 'offline' || d.statusReason === 'snmp_silent' || d.statusReason === 'icmp_timeout') return false;
+    const value = d[metric];
+    return typeof value === 'number' && value >= limit;
+  };
+  const highCpuDevices = devices.filter(d => isOver(d, 'cpu', settings.cpuThreshold)).length;
+  const highRamDevices = devices.filter(d => isOver(d, 'ram', settings.ramThreshold)).length;
+  // ทก. 2.4.2.2: answers ping but not SNMP -> Warning, counted separately from CPU / RAM
+  const snmpSilentDevices = devices.filter(d => d.statusReason === 'snmp_silent').length;
+  // Devices SNMP did not answer this cycle: offline (no ping + no SNMP) or snmp_silent (ping only)
+  const snmpUnansweredDevices = devices.filter(d => d.status === 'offline' || d.statusReason === 'snmp_silent').length;
+  // ทก. 2.3.2.2: access points answering their ICMP ping
+  const apsUp = accessPoints.filter(a => a.status === 'online').length;
   const activeCriticalAlerts = alerts.filter(a => a.severity === 'critical' && a.status === 'active');
 
   // Peaks across the window, for the chart legend
@@ -150,7 +165,7 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Top Metric Cards: device counts by status */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* Total Devices */}
         <div onClick={() => navigate('/devices')} className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs cursor-pointer hover:border-cyan-400 transition-colors">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
@@ -181,8 +196,13 @@ export const DashboardPage: React.FC = () => {
           </div>
           <div className="text-2xl font-bold font-mono text-amber-500 tabular-nums">{warningDevices}</div>
           <div className="mt-1 text-[11px] text-amber-500 font-mono">
-            CPU ≥ {CPU_THRESHOLD}%: {highCpuDevices} · RAM ≥ {RAM_THRESHOLD}%: {highRamDevices}
+            CPU ≥ {settings.cpuThreshold}%: {highCpuDevices} · RAM ≥ {settings.ramThreshold}%: {highRamDevices}
           </div>
+          {snmpSilentDevices > 0 && (
+            <div className="mt-0.5 text-[11px] text-amber-500 font-mono">
+              {t('statusReasonSnmpSilent')}: {snmpSilentDevices}
+            </div>
+          )}
         </div>
 
         {/* Offline */}
@@ -192,8 +212,23 @@ export const DashboardPage: React.FC = () => {
             <XCircle className="w-4 h-4 text-rose-500" />
           </div>
           <div className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 tabular-nums">{offlineDevices}</div>
-          {/* Offline is decided by an SNMP timeout; nothing here uses ICMP */}
+          {/* Offline = neither ICMP ping nor SNMP answered (ทก. 2.4.2.2); ping alone = Warning */}
           <div className="mt-1 text-[11px] text-slate-500 font-mono">{t('offlineReason')}</div>
+        </div>
+
+        {/* Access points connected (ทก. 2.3.2.2) */}
+        <div onClick={() => navigate('/access-points')} className="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs cursor-pointer hover:border-violet-400 transition-colors">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider">{t('apConnected')}</span>
+            <Wifi className="w-4 h-4 text-violet-500" />
+          </div>
+          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
+            {apsUp}
+            <span className="text-base text-slate-400"> / {accessPoints.length}</span>
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500 font-mono">
+            {accessPoints.length === 0 ? t('apNoneYet') : `${t('apDownCount')}: ${accessPoints.length - apsUp}`}
+          </div>
         </div>
       </div>
 
@@ -300,10 +335,10 @@ export const DashboardPage: React.FC = () => {
                 <span className="text-slate-600 dark:text-slate-300">{t('snmpProbeStatus')}</span>
                 <span
                   className={`font-mono font-semibold ${
-                    offlineDevices > 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                    snmpUnansweredDevices > 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
                   }`}
                 >
-                  {totalDevices - offlineDevices} / {totalDevices}
+                  {totalDevices - snmpUnansweredDevices} / {totalDevices}
                 </span>
               </div>
               <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/50">
@@ -453,7 +488,10 @@ export const DashboardPage: React.FC = () => {
                     >
                       {alert.severity}
                     </span>
-                    <span className="font-semibold text-xs text-slate-900 dark:text-white">{alert.deviceName}</span>
+                    <span className="font-semibold text-xs text-slate-900 dark:text-white">
+                      {alert.deviceName}
+                      {alert.subject && <span className="font-mono font-normal text-slate-500"> · {alert.subject}</span>}
+                    </span>
                   </div>
                   <span className="text-[10px] text-slate-400 font-mono">{alert.timestamp.slice(11)}</span>
                 </div>

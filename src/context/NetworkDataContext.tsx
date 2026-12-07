@@ -5,6 +5,9 @@ import {
   VlanInfo,
   AccessPoint,
   ClientSession,
+  ConfigTemplate,
+  FloorPlan,
+  VlanRule,
   TopologyNode,
   TopologyLink,
   IncidentAlert,
@@ -19,7 +22,12 @@ import {
   api,
   getAuthToken,
   subscribeToEvents,
+  type AccessPointInput,
+  type ApProbe,
+  type ConfigTemplateInput,
   type DeviceInput,
+
+  type VlanRuleInput,
   type PollCycleSummary,
   type TopologyPlacement,
 } from '../services/api';
@@ -36,13 +44,6 @@ import { useAuth } from './AuthContext';
  * Mutations go to the server first and only then update local state, so the screen
  * never shows a change the collector rejected.
  */
-
-// Alert thresholds. The collector applies the same numbers server-side (CPU_ALERT_THRESHOLD
-// and RAM_ALERT_THRESHOLD in server/.env); these are for the Dashboard's own counters.
-export const CPU_THRESHOLD = 85;
-export const RAM_THRESHOLD = 90;
-
-export const DEFAULT_RUCKUS_ONE_URL = 'https://asia.ruckus.cloud';
 
 /** Category and message in the viewer's language (falls back to English). */
 export const alertText = (a: IncidentAlert, lang: 'th' | 'en') => ({
@@ -61,6 +62,13 @@ const EMPTY_SETTINGS: SystemSettings = {
   snmpInterval: 300,
   pingTimeoutMs: 2000,
   packetLossThreshold: 5,
+  // Placeholders until /api/bootstrap answers; the real limits live in the Settings row
+  cpuThreshold: 85,
+  ramThreshold: 90,
+  tempThreshold: 70,
+  portUtilThreshold: 80,
+  vlanTrafficThresholdMbps: 0,
+  notifyAdminLogin: true,
   telegramChatId: '',
   telegramEnabled: true,
   telegramNotifyRecovery: true,
@@ -77,7 +85,6 @@ const EMPTY_SETTINGS: SystemSettings = {
   emailFrom: '',
   sessionTimeoutMinutes: 30,
   backupPolicy: {},
-  ruckusOneUrl: DEFAULT_RUCKUS_ONE_URL,
 };
 
 /** Outcome shape for the actions a page needs to report on. */
@@ -97,6 +104,9 @@ interface NetworkDataContextType {
   portsByDevice: Record<string, PortInfo[]>;
   vlans: VlanInfo[];
   accessPoints: AccessPoint[];
+  floors: FloorPlan[];
+  configTemplates: ConfigTemplate[];
+  vlanRules: VlanRule[];
   clients: ClientSession[];
   topologyNodes: TopologyNode[];
   topologyLinks: TopologyLink[];
@@ -135,9 +145,26 @@ interface NetworkDataContextType {
   runGlobalBackup: (onProgress?: (percent: number, currentDevice: string) => void) => Promise<ActionResult>;
 
   togglePortState: (deviceId: string, portId: number) => Promise<ActionResult>;
-  addVlan: (vlan: Omit<VlanInfo, 'activePorts' | 'trafficRateMbps'>) => Promise<ActionResult>;
+  setPortVlan: (deviceId: string, portId: number, vlan: number) => Promise<ActionResult>;
+  setPortMonitored: (deviceId: string, portId: number, monitored: boolean) => Promise<ActionResult>;
+  addVlan: (vlan: Parameters<typeof api.vlans.create>[0]) => Promise<ActionResult>;
+  updateVlan: (id: number, input: Parameters<typeof api.vlans.update>[1]) => Promise<ActionResult>;
+  saveVlanRule: (input: VlanRuleInput, id?: string) => Promise<ActionResult & { placed?: number }>;
+  deleteVlanRule: (id: string) => Promise<ActionResult>;
+  reapplyVlanRules: () => Promise<ActionResult & { placed?: number }>;
   deleteVlan: (vlanId: number) => Promise<ActionResult>;
-  rebootAccessPoint: (apId: string) => Promise<ActionResult>;
+
+  createFloor: (input: { building: string; name: string; sortOrder?: number; imageData?: string | null }) => Promise<ActionResult & { floor?: FloorPlan }>;
+  updateFloor: (id: string, input: Partial<{ building: string; name: string; sortOrder: number; imageData: string | null }>) => Promise<ActionResult>;
+  deleteFloor: (id: string) => Promise<ActionResult>;
+  saveAccessPoint: (input: AccessPointInput, id?: string) => Promise<ActionResult & { accessPoint?: AccessPoint }>;
+  /** Moves a dot on the plan. Kept separate because it fires on every drop. */
+  placeAccessPoint: (id: string, floorId: string | null, x: number | null, y: number | null) => Promise<ActionResult>;
+  probeAccessPoint: (id: string) => Promise<ActionResult & { probe?: ApProbe }>;
+  deleteAccessPoint: (id: string) => Promise<ActionResult>;
+
+  saveConfigTemplate: (input: ConfigTemplateInput, id?: string) => Promise<ActionResult>;
+  deleteConfigTemplate: (id: string) => Promise<ActionResult>;
 
   updateTopologyNodePosition: (id: string, x: number, y: number) => void;
   addTopologyNode: (node: Omit<TopologyNode, 'id'>) => Promise<ActionResult>;
@@ -146,11 +173,16 @@ interface NetworkDataContextType {
   connectTopologyLink: (
     source: string,
     target: string,
-    linkType: TopologyLink['linkType']
+    linkType: TopologyLink['linkType'],
+    ports?: { sourcePort?: string; targetPort?: string }
   ) => Promise<boolean>;
-  updateTopologyLinkType: (linkId: string, linkType: TopologyLink['linkType']) => Promise<ActionResult>;
+  updateTopologyLink: (
+    linkId: string,
+    input: { linkType?: TopologyLink['linkType']; sourcePort?: string; targetPort?: string }
+  ) => Promise<ActionResult>;
   deleteTopologyLink: (linkId: string) => Promise<ActionResult>;
   saveTopologyLayout: () => Promise<ActionResult>;
+  autoLayoutTopology: () => Promise<ActionResult>;
 
   acknowledgeAlert: (alertId: string, noteText: string) => Promise<ActionResult>;
   resolveAlert: (alertId: string) => Promise<ActionResult>;
@@ -165,12 +197,15 @@ interface NetworkDataContextType {
 const NetworkDataContext = createContext<NetworkDataContextType | undefined>(undefined);
 
 export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, isRestoringSession } = useAuth();
+  const { currentUser, isRestoringSession, refreshCurrentUser, endSession } = useAuth();
 
   const [devices, setDevices] = useState<NetworkDevice[]>([]);
   const [portsByDevice, setPortsByDevice] = useState<Record<string, PortInfo[]>>({});
   const [vlans, setVlans] = useState<VlanInfo[]>([]);
   const [accessPoints, setAccessPoints] = useState<AccessPoint[]>([]);
+  const [floors, setFloors] = useState<FloorPlan[]>([]);
+  const [configTemplates, setConfigTemplates] = useState<ConfigTemplate[]>([]);
+  const [vlanRules, setVlanRules] = useState<VlanRule[]>([]);
   const [clients, setClients] = useState<ClientSession[]>([]);
   const [topologyNodes, setTopologyNodes] = useState<TopologyNode[]>([]);
   const [topologyLinks, setTopologyLinks] = useState<TopologyLink[]>([]);
@@ -188,7 +223,10 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [telemetryStatus, setTelemetryStatus] = useState<TelemetryStatus | null>(null);
 
   const isAuthenticated = Boolean(currentUser);
-  const isOperator = currentUser?.role === 'Admin' || currentUser?.role === 'Engineer';
+  const role = currentUser?.role;
+  const isOperator = role === 'Admin' || role === 'Engineer';
+  /** Bumped to open a fresh event stream after the server or the browser closed one. */
+  const [streamEpoch, setStreamEpoch] = useState<number>(0);
 
   // ---------------------------------------------------------------- loading
 
@@ -197,6 +235,9 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setPortsByDevice(snapshot.portsByDevice);
     setVlans(snapshot.vlans);
     setAccessPoints(snapshot.accessPoints);
+    setFloors(snapshot.floors ?? []);
+    setConfigTemplates(snapshot.configTemplates ?? []);
+    setVlanRules(snapshot.vlanRules ?? []);
     setClients(snapshot.clients);
     setTopologyNodes(snapshot.topologyNodes);
     setTopologyLinks(snapshot.topologyLinks);
@@ -240,6 +281,16 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, [isOperator]);
 
+  const refetchWireless = useCallback(async (): Promise<void> => {
+    try {
+      const [nextAps, nextFloors] = await Promise.all([api.wireless.accessPoints(), api.wireless.floors()]);
+      setAccessPoints(nextAps);
+      setFloors(nextFloors);
+    } catch {
+      // the next event or interval tick tries again
+    }
+  }, []);
+
   const refetchAlerts = useCallback(async (): Promise<void> => {
     if (!isOperator) return;
     try {
@@ -262,7 +313,10 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, []);
 
-  // First load, once the session has been restored and we know who is signed in
+  // First load, once the session has been restored and we know who is signed in.
+  // Runs again when the role changes: the bootstrap is filtered per role on the server
+  // (ทก. 2.3.6.2.3), so a Viewer promoted to Engineer needs ports / VLANs / alerts and
+  // an Engineer demoted to Viewer must drop them.
   useEffect(() => {
     if (isRestoringSession) return;
     if (!isAuthenticated) {
@@ -272,15 +326,36 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     setIsLoading(true);
     void reload().then(() => refetchStatus());
-  }, [isAuthenticated, isRestoringSession, reload, refetchStatus]);
+  }, [isAuthenticated, role, isRestoringSession, reload, refetchStatus]);
 
   // ---------------------------------------------------------------- live updates
 
-  /** Server-sent events: the UI reacts the moment a poll cycle or an alert lands. */
+  /**
+   * Server-sent events: the UI reacts the moment a poll cycle or an alert lands.
+   *
+   * The server re-reads the account on every heartbeat and ends the stream with a
+   * `session` event when it was deleted, suspended or given another role. The stream
+   * is already closed by then (see `subscribeToEvents`), so nothing reconnects with
+   * the old role: a role change re-reads the account and reopens a stream through
+   * `streamEpoch` / `role`; a deleted or suspended account is signed out.
+   */
   useEffect(() => {
     if (!isAuthenticated) return;
     const token = getAuthToken();
     if (!token) return;
+
+    let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Re-read the account; reopen the stream only if the session is still valid. */
+    const recheck = async (): Promise<void> => {
+      const result = await refreshCurrentUser();
+      if (disposed) return;
+      if (result === 'ok') setStreamEpoch(n => n + 1);
+      // Server unreachable: one more try later, never a tight loop
+      else if (result === 'unreachable') retryTimer = setTimeout(() => void recheck(), 15000);
+      // 'ended' = signed out; the effect is torn down with isAuthenticated
+    };
 
     const unsubscribe = subscribeToEvents(
       token,
@@ -288,6 +363,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         switch (event.type) {
           case 'telemetry':
             void refetchDevices();
+            void refetchWireless();
             void refetchAlerts();
             void refetchStatus();
             setLastSyncAt(event.at);
@@ -302,17 +378,41 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
           case 'settings':
             void api.settings.get().then(setSettings).catch(() => undefined);
             break;
+          case 'wireless':
+            void refetchWireless();
+            break;
+          case 'session':
+            if (event.reason === 'role_changed') void recheck();
+            else endSession(event.reason);
+            break;
           default:
             break;
         }
       },
-      () => {
-        // EventSource reconnects on its own; the interval below covers the gap
+      closedForGood => {
+        // A transient drop is retried by EventSource itself and the interval below
+        // covers the gap. When the browser gives up (HTTP 401 / 403 / 502 on
+        // reconnect), find out why once instead of leaving the page without a stream.
+        if (closedForGood && !retryTimer) retryTimer = setTimeout(() => void recheck(), 5000);
       }
     );
 
-    return unsubscribe;
-  }, [isAuthenticated, refetchDevices, refetchAlerts, refetchStatus]);
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      unsubscribe();
+    };
+  }, [
+    isAuthenticated,
+    role,
+    streamEpoch,
+    refreshCurrentUser,
+    endSession,
+    refetchDevices,
+    refetchWireless,
+    refetchAlerts,
+    refetchStatus,
+  ]);
 
   /**
    * Fallback refresh.
@@ -325,11 +425,12 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const seconds = Math.max(20, settings.snmpInterval || 300);
     const timer = setInterval(() => {
       void refetchDevices();
+      void refetchWireless();
       void refetchAlerts();
       void refetchStatus();
     }, seconds * 1000);
     return () => clearInterval(timer);
-  }, [isAuthenticated, settings.snmpInterval, refetchDevices, refetchAlerts, refetchStatus]);
+  }, [isAuthenticated, settings.snmpInterval, refetchDevices, refetchWireless, refetchAlerts, refetchStatus]);
 
   // ---------------------------------------------------------------- devices
 
@@ -519,19 +620,84 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const addVlan = async (vlan: Omit<VlanInfo, 'activePorts' | 'trafficRateMbps'>): Promise<ActionResult> => {
+  const replacePort = (deviceId: string, updated: PortInfo): void =>
+    setPortsByDevice(prev => ({
+      ...prev,
+      [deviceId]: (prev[deviceId] ?? []).map(p => (p.id === updated.id ? updated : p)),
+    }));
+
+  /** Move an access port to another VLAN on the real switch (ทก. 2.3.8.4). */
+  const setPortVlan = async (deviceId: string, portId: number, vlan: number): Promise<ActionResult> => {
     try {
-      const created = await api.vlans.create({
-        id: vlan.id,
-        name: vlan.name,
-        subnet: vlan.subnet,
-        gateway: vlan.gateway,
-        dhcpTotal: vlan.dhcpTotal,
-        dhcpUsed: vlan.dhcpUsed,
-        description: vlan.description,
-      });
+      replacePort(deviceId, await api.ports.setVlan(deviceId, portId, vlan));
+      void refetchAlerts();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const setPortMonitored = async (deviceId: string, portId: number, monitored: boolean): Promise<ActionResult> => {
+    try {
+      replacePort(deviceId, await api.ports.setMonitored(deviceId, portId, monitored));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const addVlan: NetworkDataContextType['addVlan'] = async vlan => {
+    try {
+      const created = await api.vlans.create(vlan);
       setVlans(prev => [...prev, created].sort((a, b) => a.id - b.id));
       return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const updateVlan: NetworkDataContextType['updateVlan'] = async (id, input) => {
+    try {
+      const updated = await api.vlans.update(id, input);
+      setVlans(prev => prev.map(v => (v.id === id ? updated : v)));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  /** A rule change can move any VLAN, so the whole list is reloaded after it. */
+  const reloadVlansAndRules = async (): Promise<void> => {
+    const [nextVlans, nextRules] = await Promise.all([api.vlans.list(), api.vlans.rules()]);
+    setVlans(nextVlans);
+    setVlanRules(nextRules);
+  };
+
+  const saveVlanRule: NetworkDataContextType['saveVlanRule'] = async (input, id) => {
+    try {
+      const { placed } = id ? await api.vlans.updateRule(id, input) : await api.vlans.createRule(input);
+      await reloadVlansAndRules();
+      return { success: true, placed };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const deleteVlanRule = async (id: string): Promise<ActionResult> => {
+    try {
+      await api.vlans.removeRule(id);
+      await reloadVlansAndRules();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const reapplyVlanRules: NetworkDataContextType['reapplyVlanRules'] = async () => {
+    try {
+      const { placed } = await api.vlans.applyRules();
+      await reloadVlansAndRules();
+      return { success: true, placed };
     } catch (error) {
       return { success: false, error: describe(error) };
     }
@@ -547,10 +713,101 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const rebootAccessPoint = async (apId: string): Promise<ActionResult> => {
+  // ---------------------------------------------------------------- floors and access points
+
+  const createFloor: NetworkDataContextType['createFloor'] = async input => {
     try {
-      await api.wireless.reboot(apId);
-      setAccessPoints(await api.wireless.accessPoints());
+      const floor = await api.wireless.createFloor(input);
+      setFloors(prev => [...prev, floor]);
+      return { success: true, floor };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const updateFloor: NetworkDataContextType['updateFloor'] = async (id, input) => {
+    try {
+      const floor = await api.wireless.updateFloor(id, input);
+      setFloors(prev => prev.map(f => (f.id === id ? floor : f)));
+      if (input.building || input.name) await refetchWireless();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const deleteFloor = async (id: string): Promise<ActionResult> => {
+    try {
+      await api.wireless.removeFloor(id);
+      await refetchWireless();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const saveAccessPoint: NetworkDataContextType['saveAccessPoint'] = async (input, id) => {
+    try {
+      const accessPoint = id
+        ? await api.wireless.updateAccessPoint(id, input)
+        : await api.wireless.createAccessPoint(input);
+      setAccessPoints(prev =>
+        id ? prev.map(a => (a.id === id ? accessPoint : a)) : [...prev, accessPoint].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      return { success: true, accessPoint };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const placeAccessPoint: NetworkDataContextType['placeAccessPoint'] = async (id, floorId, x, y) => {
+    try {
+      const accessPoint = await api.wireless.updateAccessPoint(id, { floorId, x, y });
+      setAccessPoints(prev => prev.map(a => (a.id === id ? accessPoint : a)));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const probeAccessPoint: NetworkDataContextType['probeAccessPoint'] = async id => {
+    try {
+      const { probe, accessPoint } = await api.wireless.probe(id);
+      setAccessPoints(prev => prev.map(a => (a.id === id ? accessPoint : a)));
+      void refetchAlerts();
+      return { success: true, probe };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const deleteAccessPoint = async (id: string): Promise<ActionResult> => {
+    try {
+      await api.wireless.removeAccessPoint(id);
+      setAccessPoints(prev => prev.filter(a => a.id !== id));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  // ---------------------------------------------------------------- config templates
+
+  const saveConfigTemplate = async (input: ConfigTemplateInput, id?: string): Promise<ActionResult> => {
+    try {
+      if (id) await api.templates.update(id, input);
+      else await api.templates.create(input);
+      setConfigTemplates(await api.templates.list());
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const deleteConfigTemplate = async (id: string): Promise<ActionResult> => {
+    try {
+      await api.templates.remove(id);
+      setConfigTemplates(await api.templates.list());
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };
@@ -609,10 +866,11 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const connectTopologyLink = async (
     source: string,
     target: string,
-    linkType: TopologyLink['linkType']
+    linkType: TopologyLink['linkType'],
+    ports: { sourcePort?: string; targetPort?: string } = {}
   ): Promise<boolean> => {
     try {
-      const link = await api.topology.addLink(source, target, linkType);
+      const link = await api.topology.addLink(source, target, linkType, ports);
       setTopologyLinks(prev => [...prev, link]);
       return true;
     } catch {
@@ -620,12 +878,9 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const updateTopologyLinkType = async (
-    linkId: string,
-    linkType: TopologyLink['linkType']
-  ): Promise<ActionResult> => {
+  const updateTopologyLink: NetworkDataContextType['updateTopologyLink'] = async (linkId, input) => {
     try {
-      const updated = await api.topology.updateLink(linkId, linkType);
+      const updated = await api.topology.updateLink(linkId, input);
       setTopologyLinks(prev => prev.map(l => (l.id === linkId ? updated : l)));
       return { success: true };
     } catch (error) {
@@ -648,6 +903,16 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const { nodes } = await api.topology.saveLayout(
         topologyNodes.map(n => ({ id: n.id, x: n.x, y: n.y, isCollapsed: n.isCollapsed }))
       );
+      setTopologyNodes(nodes);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const autoLayoutTopology = async (): Promise<ActionResult> => {
+    try {
+      const { nodes } = await api.topology.autoLayout();
       setTopologyNodes(nodes);
       return { success: true };
     } catch (error) {
@@ -726,6 +991,9 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         portsByDevice,
         vlans,
         accessPoints,
+        floors,
+        configTemplates,
+        vlanRules,
         clients,
         topologyNodes,
         topologyLinks,
@@ -748,17 +1016,32 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         restoreBackup,
         runGlobalBackup,
         togglePortState,
+        setPortVlan,
+        setPortMonitored,
         addVlan,
+        updateVlan,
+        saveVlanRule,
+        deleteVlanRule,
+        reapplyVlanRules,
         deleteVlan,
-        rebootAccessPoint,
+        createFloor,
+        updateFloor,
+        deleteFloor,
+        saveAccessPoint,
+        placeAccessPoint,
+        probeAccessPoint,
+        deleteAccessPoint,
+        saveConfigTemplate,
+        deleteConfigTemplate,
         updateTopologyNodePosition,
         addTopologyNode,
         deleteTopologyNode,
         toggleSubtreeCollapse,
         connectTopologyLink,
-        updateTopologyLinkType,
+        updateTopologyLink,
         deleteTopologyLink,
         saveTopologyLayout,
+        autoLayoutTopology,
         acknowledgeAlert,
         resolveAlert,
         updateSettings,

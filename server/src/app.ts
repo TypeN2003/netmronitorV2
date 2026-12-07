@@ -18,8 +18,10 @@ import { backupsRouter } from './routes/backups.js';
 import { settingsRouter } from './routes/settings.js';
 import { telemetryRouter, streamHandler } from './routes/telemetry.js';
 import { wirelessRouter } from './routes/wireless.js';
+import { templatesRouter } from './routes/templates.js';
+import { ensureBuiltinTemplates } from './services/config-templates.js';
 import { nowTimestamp } from './utils/time.js';
-import { serializeDevice, serializePort, serializeAlert, serializeSyslog, serializeVlan, serializeBackup, serializeSettings, serializeTopologyLink, serializeTopologyNode, serializeAccessPoint, serializeClient } from './services/serialize.js';
+import { serializeDeviceForRole, serializePort, serializeAlert, serializeSyslog, serializeVlan, serializeBackup, serializeSettingsForRole, serializeTopologyLink, serializeTopologyNode, serializeAccessPointForRole, serializeClient, serializeFloor, serializeConfigTemplate, serializeVlanRule } from './services/serialize.js';
 import { getSettings } from './services/settings.js';
 
 export const createApp = (): express.Express => {
@@ -57,8 +59,8 @@ export const createApp = (): express.Express => {
     })
   );
 
-  // Config files are the biggest thing a client sends
-  app.use(express.json({ limit: '4mb' }));
+  // Floor plan images (base64, up to ~4 MB) are the biggest thing a client sends
+  app.use(express.json({ limit: '8mb' }));
 
   if (env.nodeEnv !== 'test') {
     app.use((req, _res, next) => {
@@ -96,6 +98,7 @@ export const createApp = (): express.Express => {
   app.use('/api/settings', settingsRouter);
   app.use('/api/telemetry', telemetryRouter);
   app.use('/api/wireless', wirelessRouter);
+  app.use('/api/templates', templatesRouter);
 
   app.get('/api/stream', requireAuth, (req, res) => streamHandler(req as AuthedRequest, res));
 
@@ -114,13 +117,14 @@ export const createApp = (): express.Express => {
       const user = req.user!;
       const isOperator = user.role === 'Admin' || user.role === 'Engineer';
 
-      const [devices, nodes, links, settings, accessPoints, clients] = await Promise.all([
+      const [devices, nodes, links, settings, accessPoints, clients, floors] = await Promise.all([
         prisma.device.findMany({ orderBy: [{ type: 'asc' }, { name: 'asc' }] }),
         prisma.topologyNode.findMany({ orderBy: [{ tier: 'asc' }, { x: 'asc' }] }),
         prisma.topologyLink.findMany(),
         getSettings(),
         prisma.accessPoint.findMany({ orderBy: { name: 'asc' } }),
         prisma.clientSession.findMany({ orderBy: { hostname: 'asc' } }),
+        prisma.floor.findMany({ orderBy: [{ building: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }] }),
       ]);
 
       const operatorData = isOperator
@@ -134,6 +138,8 @@ export const createApp = (): express.Express => {
             }),
             prisma.syslog.findMany({ orderBy: { timestamp: 'desc' }, take: 500 }),
             prisma.backup.findMany({ orderBy: { timestamp: 'desc' } }),
+            ensureBuiltinTemplates().then(() => prisma.configTemplate.findMany({ orderBy: { name: 'asc' } })),
+            prisma.vlanRule.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
           ])
         : null;
 
@@ -144,17 +150,22 @@ export const createApp = (): express.Express => {
 
       res.json({
         serverTime: nowTimestamp(),
-        devices: devices.map(serializeDevice),
+        // Viewer: status-only summary, no CPU / RAM / traffic / lastError (ทก. 2.3.6.2.3)
+        devices: devices.map(device => serializeDeviceForRole(device, user.role, settings)),
         portsByDevice,
         vlans: (operatorData?.[1] ?? []).map(serializeVlan),
-        accessPoints: accessPoints.map(serializeAccessPoint),
+        accessPoints: accessPoints.map(ap => serializeAccessPointForRole(ap, user.role)),
+        floors: floors.map(serializeFloor),
+        configTemplates: (operatorData?.[5] ?? []).map(serializeConfigTemplate),
+        vlanRules: (operatorData?.[6] ?? []).map(serializeVlanRule),
         clients: clients.map(serializeClient),
         topologyNodes: nodes.map(serializeTopologyNode),
         topologyLinks: links.map(serializeTopologyLink),
         alerts: (operatorData?.[2] ?? []).map(serializeAlert),
         syslogs: (operatorData?.[3] ?? []).map(serializeSyslog),
         backups: (operatorData?.[4] ?? []).map(serializeBackup),
-        settings: serializeSettings(settings),
+        // Viewer: thresholds + interval only, no notification targets (ทก. 2.3.6.2.3)
+        settings: serializeSettingsForRole(settings, user.role),
       });
     })
   );

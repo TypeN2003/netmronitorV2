@@ -32,7 +32,7 @@ export const AlertNotifier: React.FC = () => {
     fresh.forEach(alert => {
       setTimeout(() => setToasts(prev => prev.filter(x => x.id !== alert.id)), TOAST_DURATION_MS);
       if (permission === 'granted') {
-        new Notification(`[${alert.severity.toUpperCase()}] ${alert.deviceName}`, { body: alertText(alert, lang).message });
+        new Notification(`[${alert.severity.toUpperCase()}] ${alert.deviceName}${alert.subject ? ` ${alert.subject}` : ''}`, { body: alertText(alert, lang).message });
       }
     });
   }, [alerts]);
@@ -64,6 +64,7 @@ export const AlertNotifier: React.FC = () => {
             <div className="flex-1 min-w-0">
               <div className="font-semibold text-slate-900 dark:text-white">
                 {t('appNotifTitle')}: {alert.deviceName}
+                {alert.subject ? ` ${alert.subject}` : ''}
               </div>
               <p className="text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2">{alertText(alert, lang).message}</p>
               <div className="flex items-center gap-3 mt-2">

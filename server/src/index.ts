@@ -3,10 +3,13 @@ import { env } from './env.js';
 import { prisma, disconnectPrisma } from './prisma.js';
 import { getSettings } from './services/settings.js';
 import { startPoller, stopPoller } from './services/poller.js';
+import { applyVlanRules } from './services/vlan-placement.js';
 
 const main = async (): Promise<void> => {
   // Fail here rather than on the first request if the database file is missing
   await prisma.$queryRaw`SELECT 1`;
+  // WAL lets the web pages read while the poller writes (stored in the DB file, so this sticks)
+  await prisma.$queryRawUnsafe('PRAGMA journal_mode = WAL;');
   const settings = await getSettings();
 
   const userCount = await prisma.user.count();
@@ -24,6 +27,8 @@ const main = async (): Promise<void> => {
     );
   });
 
+  // Places VLANs that existed before the placement rules did, and catches rule edits made offline
+  await applyVlanRules().catch(error => console.error('[boot] VLAN placement failed:', error));
   startPoller();
 
   const shutdown = async (signal: string): Promise<void> => {

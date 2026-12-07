@@ -1,13 +1,17 @@
-import type { Device, Port } from '@prisma/client';
+import type { Device, Port, Settings, Prisma } from '@prisma/client';
 import { prisma } from '../prisma.js';
 import { env } from '../env.js';
 import { nowTimestamp, parseTimestamp } from '../utils/time.js';
-import { pollDevice, type PolledInterface, type PollResult } from '../snmp/collector.js';
+import { pollDevice, type PolledInterface, type PolledNeighbor, type PollResult } from '../snmp/collector.js';
 import { targetFromDevice } from '../snmp/target.js';
 import { getSettings } from './settings.js';
 import { events } from './events.js';
 import { writeLog, writeLogs, pruneLogs, type LogInput } from './logs.js';
 import { ALERT_CATEGORY, autoResolveAlerts, raiseAlert } from './alerts.js';
+import { syncDiscoveredLinks, type ResolvedNeighbor } from './topology.js';
+import { pollAccessPoints } from './ap-poller.js';
+import { applyVlanRules } from './vlan-placement.js';
+import { ping, type PingResult } from '../utils/ping.js';
 
 export interface PollCycleSummary {
   startedAt: string;
@@ -63,9 +67,26 @@ const counterDelta = (current: bigint, previous: bigint | null | undefined): num
   return delta < 0n ? 0 : Number(delta);
 };
 
-/** Device-level status, using the same thresholds the Dashboard cards count against. */
-const statusFor = (cpu: number, ram: number): 'online' | 'warning' =>
-  cpu >= env.cpuThreshold || ram >= env.ramThreshold ? 'warning' : 'online';
+/**
+ * Device-level status, using the same thresholds the Dashboard cards count against.
+ * Warning = CPU or Memory over its limit (ทก. 2.3.2.1); temperature only raises an alert.
+ */
+const statusFor = (cpu: number, ram: number, settings: Settings): 'online' | 'warning' =>
+  cpu >= settings.cpuThreshold || ram >= settings.ramThreshold ? 'warning' : 'online';
+
+/**
+ * Why a device has the status it has, from the two probes of one cycle
+ * (ICMP = ทก. 2.4.2.2, SNMP = ทก. 2.4.2.1):
+ *
+ *   ping  SNMP   status              reason
+ *   no    no     offline             icmp_timeout
+ *   yes   no     warning             snmp_silent   (the box is up, the agent is not)
+ *   yes   yes    online / warning    ok / thresholds
+ *   no    yes    online / warning    icmp_blocked / thresholds (a firewall drops echo)
+ *
+ * Mirrors DeviceStatusReason in src/types/index.ts.
+ */
+export type DeviceStatusReason = 'ok' | 'thresholds' | 'icmp_timeout' | 'snmp_silent' | 'icmp_blocked';
 
 /**
  * Port state for the Ports page colour coding:
@@ -86,12 +107,26 @@ const portStateFor = (
 
 // ---------------------------------------------------------------- per-device persistence
 
+interface PortRate {
+  name: string;
+  speedMbps: number;
+  inMbps: number;
+  outMbps: number;
+}
+
 const persistPorts = async (
   device: Device,
   interfaces: PolledInterface[],
   existingPorts: Port[],
-  pollTimestamp: string
-): Promise<{ portsTotal: number; portsUp: number; trafficInMbps: number; trafficOutMbps: number }> => {
+  pollTimestamp: string,
+  neighbors: Map<number, { name: string; port: string; deviceName: string | null }>
+): Promise<{
+  portsTotal: number;
+  portsUp: number;
+  trafficInMbps: number;
+  trafficOutMbps: number;
+  rates: PortRate[];
+}> => {
   const physical = interfaces.filter(i => i.isPhysical);
   const byIfIndex = new Map(existingPorts.map(p => [p.ifIndex, p]));
 
@@ -107,7 +142,8 @@ const persistPorts = async (
     (await prisma.vlan.findMany({ select: { id: true, name: true } })).map(v => [v.id, v.name])
   );
 
-  const operations: Array<Promise<unknown>> = [];
+  const operations: Prisma.PrismaPromise<unknown>[] = [];
+  const rates: PortRate[] = [];
 
   for (const iface of physical) {
     const previous = byIfIndex.get(iface.ifIndex);
@@ -124,7 +160,9 @@ const persistPorts = async (
     if (status !== 'down') portsUp += 1;
     trafficIn += inMbps;
     trafficOut += outMbps;
+    if (elapsedSeconds > 0) rates.push({ name: iface.name, speedMbps: iface.speedMbps, inMbps, outMbps });
 
+    const neighbor = neighbors.get(iface.ifIndex);
     const portId = previous?.portId ?? ++nextPortId;
     const data = {
       portId,
@@ -140,6 +178,10 @@ const persistPorts = async (
       outTrafficMbps: outMbps,
       errorDiscards: errorDelta,
       connectedMac: iface.connectedMac,
+      // LLDP/CDP is authoritative for what is plugged in; null clears a neighbour that left
+      neighborName: neighbor?.name ?? null,
+      neighborPort: neighbor?.port ?? null,
+      connectedDevice: neighbor ? neighbor.deviceName ?? neighbor.name : null,
       adminUp: iface.adminUp,
       portType: iface.portType,
       lastInOctets: iface.inOctets,
@@ -158,7 +200,9 @@ const persistPorts = async (
     );
   }
 
-  await Promise.all(operations);
+  // One transaction per device: SQLite allows one writer, and ~28 parallel upserts per device
+  // times several devices polled at once ran Prisma out of connections ("Socket timeout")
+  await prisma.$transaction(operations);
 
   // Interfaces that disappeared (module pulled, stack member removed) should not linger
   const seen = new Set(physical.map(i => i.ifIndex));
@@ -170,7 +214,25 @@ const persistPorts = async (
     portsUp,
     trafficInMbps: Math.round(trafficIn * 100) / 100,
     trafficOutMbps: Math.round(trafficOut * 100) / 100,
+    rates,
   };
+};
+
+/**
+ * Match LLDP/CDP neighbours to devices we already monitor: management IP first,
+ * then the neighbour's host name against our device names (case-insensitive).
+ */
+const resolveNeighbors = async (
+  neighbors: PolledNeighbor[]
+): Promise<Array<PolledNeighbor & { device: { id: string; name: string } | null }>> => {
+  if (neighbors.length === 0) return [];
+  const devices = await prisma.device.findMany({ select: { id: true, name: true, ip: true } });
+  const byIp = new Map(devices.map(d => [d.ip, d]));
+  const byName = new Map(devices.map(d => [d.name.toLowerCase(), d]));
+  return neighbors.map(n => {
+    const match = (n.remoteIp && byIp.get(n.remoteIp)) || byName.get(n.remoteName.toLowerCase()) || null;
+    return { ...n, device: match ? { id: match.id, name: match.name } : null };
+  });
 };
 
 /** Add VLANs the collector found on a device, without touching ones a human created. */
@@ -189,11 +251,21 @@ const persistDiscoveredVlans = async (vlans: Array<{ id: number; name: string }>
       status: 'active',
     })),
   });
+  // New VLANs go straight into their building / floor / room if a rule knows them
+  await applyVlanRules();
 };
 
 /** Recompute the per-VLAN rollups the VLAN page shows, from the live port rows. */
-const refreshVlanRollups = async (): Promise<void> => {
+const refreshVlanRollups = async (settings: Settings): Promise<void> => {
+  // Ports of a device that did not answer SNMP this cycle keep their last-read status
+  // (see applyResult), which is not live: leave them out of the active-port count.
   const ports = await prisma.port.findMany({
+    where: {
+      device: {
+        status: { not: 'offline' },
+        OR: [{ statusReason: null }, { statusReason: { notIn: ['icmp_timeout', 'snmp_silent'] } }],
+      },
+    },
     select: { vlan: true, status: true, inTrafficMbps: true, outTrafficMbps: true },
   });
 
@@ -205,7 +277,27 @@ const refreshVlanRollups = async (): Promise<void> => {
     stats.set(port.vlan, entry);
   }
 
-  const vlans = await prisma.vlan.findMany({ select: { id: true } });
+  const vlans = await prisma.vlan.findMany({ select: { id: true, name: true, subnet: true } });
+
+  // ทก. 2.3.11.1.4: VLAN traffic over the limit. 0 disables the check.
+  const limit = settings.vlanTrafficThresholdMbps;
+  for (const vlan of vlans) {
+    const traffic = Math.round((stats.get(vlan.id)?.traffic ?? 0) * 100) / 100;
+    const deviceName = `VLAN ${vlan.id} (${vlan.name})`;
+    if (limit > 0 && traffic > limit) {
+      await raiseAlert({
+        deviceName,
+        deviceIp: vlan.subnet,
+        severity: traffic > limit * 1.5 ? 'critical' : 'warning',
+        category: ALERT_CATEGORY.traffic,
+        message: `VLAN ${vlan.id} carries ${traffic} Mbps, over the ${limit} Mbps threshold.`,
+        messageTh: `ทราฟฟิกใน VLAN ${vlan.id} อยู่ที่ ${traffic} Mbps เกินเกณฑ์ ${limit} Mbps`,
+      });
+    } else {
+      await autoResolveAlerts(deviceName, ALERT_CATEGORY.traffic, `Back under the VLAN threshold (${traffic} Mbps)`);
+    }
+  }
+
   await Promise.all(
     vlans.map(vlan => {
       const entry = stats.get(vlan.id) ?? { active: 0, traffic: 0 };
@@ -262,75 +354,215 @@ const syncTopologyStatus = async (): Promise<void> => {
   );
 };
 
+/** Interface names this device has at either end of a Topology link, lower-cased. */
+const linkedPortNames = async (deviceId: string): Promise<Set<string>> => {
+  const node = await prisma.topologyNode.findFirst({ where: { deviceId }, select: { id: true } });
+  if (!node) return new Set();
+  const links = await prisma.topologyLink.findMany({
+    where: { OR: [{ source: node.id }, { target: node.id }] },
+  });
+  const names = new Set<string>();
+  for (const link of links) {
+    const name = link.source === node.id ? link.sourcePort : link.targetPort;
+    if (name) names.add(name.toLowerCase());
+  }
+  return names;
+};
+
 // ---------------------------------------------------------------- one device
+
+/**
+ * Devices that were snmp_silent and then lost ping for one cycle. A second miss in a
+ * row raises Device Unreachable (flap guard). Kept in memory on purpose: it needs no
+ * schema change, and the only cost of a restart between the two misses is that this
+ * one episode does not page (the device still shows Offline / icmp_timeout).
+ */
+const pendingUnreachable = new Map<string, number>();
 
 const applyResult = async (
   device: Device,
   result: PollResult,
-  pollTimestamp: string
+  icmp: PingResult,
+  pollTimestamp: string,
+  settings: Settings
 ): Promise<{ ok: boolean; error?: string; responseMs: number }> => {
+  // A sub-0.05 ms echo (loopback, same LAN) would round to 0, which elsewhere means
+  // "no ping"; an answered echo is never shown as 0 ms
+  const pingMs = icmp.alive ? Math.max(0.1, Math.round(icmp.rttMs * 10) / 10) : 0;
+  // A device that has never answered SNMP was most likely added with a typo; it should
+  // not page anyone (same reasoning as Device Unreachable, see CLAUDE.md)
+  const neverReached = device.lastSeen === 'Never';
+  const wasSilent = device.statusReason === 'snmp_silent';
+
+  // Any cycle that is not a ping miss ends a pending "missed once after snmp_silent"
+  if (icmp.alive || result.reachable) pendingUnreachable.delete(device.id);
+
   if (!result.reachable) {
+    // ping no / SNMP no = offline; ping yes / SNMP no = warning "snmp_silent"
+    const reason: DeviceStatusReason = icmp.alive ? 'snmp_silent' : 'icmp_timeout';
+    const status = icmp.alive ? 'warning' : 'offline';
     const failCount = device.failCount + 1;
+    const lastError = icmp.alive
+      ? `Answers ping (${pingMs} ms) but not SNMP: ${result.error}`
+      : `Ping failed: ${icmp.error ?? 'no echo reply'}. SNMP failed: ${result.error}`;
+
     await prisma.device.update({
       where: { id: device.id },
       data: {
-        status: 'offline',
-        pingMs: 0,
+        status,
+        statusReason: reason,
+        icmpAlive: icmp.alive,
+        pingMs,
+        snmpMs: 0,
+        // Nothing was read this cycle. The API reports statusReason so the UI can show
+        // "no data" instead of these zeros.
         trafficInMbps: 0,
         trafficOutMbps: 0,
         cpu: 0,
         ram: 0,
         failCount,
-        lastError: result.error,
+        lastError,
         lastPolledAt: pollTimestamp,
         updatedAt: pollTimestamp,
       },
     });
 
-    // Every port of an unreachable device is unknown, not up
+    // Nothing was read, so no rate can be computed: zero the per-port rates so VLAN and
+    // top-port totals do not keep counting old traffic. Port *status* is left as the last
+    // value actually read over SNMP. Writing "down" here would make the cycle where SNMP
+    // comes back see every port as down -> up (a burst of fake %LINK-3-UPDOWN up entries)
+    // and lose a real link-down that happened meanwhile (wasUp = false, no Port Down
+    // alert). lastPolledAt on the port stays old, which is how the UI can tell it is stale;
+    // refreshVlanRollups() skips ports of devices that did not answer SNMP.
     await prisma.port.updateMany({
       where: { deviceId: device.id },
-      data: { status: 'down', inTrafficMbps: 0, outTrafficMbps: 0 },
+      data: { inTrafficMbps: 0, outTrafficMbps: 0 },
     });
 
-    // Only alert on the transition into offline, not on every cycle while it stays down
-    if (device.status !== 'offline') {
-      await raiseAlert({
-        deviceName: device.name,
-        deviceIp: device.ip,
-        severity: 'critical',
-        category: ALERT_CATEGORY.unreachable,
-        message: `SNMP poll failed: ${result.error}`,
-        messageTh: `ดึงข้อมูล SNMP ไม่สำเร็จ: ${result.error}`,
-      });
-      await writeLog({
-        severity: 'Critical',
-        host: device.name,
-        ip: device.ip,
-        tag: '%NETMON-2-DEVICE_UNREACHABLE',
-        message: `Device stopped answering SNMP: ${result.error}`,
-      });
+    if (reason === 'icmp_timeout') {
+      // Alert on the transition into offline, not on every cycle while it stays down.
+      //  - never answered SNMP (lastSeen "Never"): probably a typo when it was added, no alert
+      //  - from online / thresholds: alert on the first miss
+      //  - from snmp_silent: ping was the only sign of life, and one lost echo is not
+      //    enough to page anyone; alert when ping is lost on 2 cycles in a row.
+      //    The first miss is remembered in pendingUnreachable (in memory, see below).
+      // An open "SNMP Not Responding" alert stays open: SNMP is still silent, and
+      // resolving it here would send a misleading "back to normal" message.
+      let shouldAlert = false;
+      if (!neverReached) {
+        if (wasSilent) {
+          pendingUnreachable.set(device.id, 1);
+          await writeLog({
+            severity: 'Warning',
+            host: device.name,
+            ip: device.ip,
+            tag: '%NETMON-4-ICMP_MISS',
+            message: `Ping lost once while SNMP is silent (${icmp.error ?? 'timeout'}); Device Unreachable is raised if the next cycle misses too`,
+          });
+        } else if (device.status !== 'offline') {
+          shouldAlert = true;
+        } else if (pendingUnreachable.has(device.id)) {
+          pendingUnreachable.delete(device.id);
+          shouldAlert = true;
+        }
+      }
+      if (shouldAlert) {
+        await raiseAlert({
+          deviceName: device.name,
+          deviceIp: device.ip,
+          severity: 'critical',
+          category: ALERT_CATEGORY.unreachable,
+          message: `No answer to ICMP ping or SNMP. Ping: ${icmp.error ?? 'timeout'}. SNMP: ${result.error}`,
+          messageTh: `อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: ${icmp.error ?? 'หมดเวลา'}, SNMP: ${result.error})`,
+        });
+        await writeLog({
+          severity: 'Critical',
+          host: device.name,
+          ip: device.ip,
+          tag: '%NETMON-2-DEVICE_UNREACHABLE',
+          message: `Device stopped answering ping and SNMP: ${icmp.error ?? 'timeout'} / ${result.error}`,
+        });
+      }
+    } else {
+      // Ping answers, SNMP does not
+      if (device.status === 'offline') {
+        // Close "Device Unreachable" quietly: the device is not back to normal (SNMP is
+        // still silent), so no "recovered" Telegram / email. An open "SNMP Not Responding"
+        // stays open; the full recovery message goes out when SNMP answers again.
+        await autoResolveAlerts(
+          device.name,
+          ALERT_CATEGORY.unreachable,
+          `Device answers ping again (${pingMs} ms), SNMP still silent`,
+          undefined,
+          { notify: false }
+        );
+      }
+      if (!wasSilent) {
+        if (!neverReached) {
+          await raiseAlert({
+            deviceName: device.name,
+            deviceIp: device.ip,
+            severity: 'warning',
+            category: ALERT_CATEGORY.snmpSilent,
+            message: `Device answers ping (${pingMs} ms) but not SNMP: ${result.error}. Check the SNMP agent, community / v3 credentials and ACL.`,
+            messageTh: `อุปกรณ์ตอบ Ping (${pingMs} ms) แต่ SNMP ไม่ตอบ: ${result.error} ตรวจสอบ SNMP agent, community/ข้อมูล v3 และ ACL`,
+          });
+        }
+        await writeLog({
+          severity: 'Warning',
+          host: device.name,
+          ip: device.ip,
+          tag: '%NETMON-4-SNMP_SILENT',
+          message: `Device answers ping (${pingMs} ms) but SNMP failed: ${result.error}`,
+        });
+      }
     }
 
-    return { ok: false, error: result.error, responseMs: result.responseMs };
+    return { ok: false, error: lastError, responseMs: result.responseMs };
   }
 
   const existingPorts = await prisma.port.findMany({ where: { deviceId: device.id } });
   await persistDiscoveredVlans(result.vlans);
-  const portStats = await persistPorts(device, result.interfaces, existingPorts, pollTimestamp);
 
-  const status = statusFor(result.cpu, result.ram);
+  const neighbors = await resolveNeighbors(result.neighbors);
+  const neighborByIf = new Map(
+    neighbors.map(n => [n.ifIndex, { name: n.remoteName, port: n.remotePort, deviceName: n.device?.name ?? null }])
+  );
+  const portStats = await persistPorts(device, result.interfaces, existingPorts, pollTimestamp, neighborByIf);
+
+  const speedByIf = new Map(result.interfaces.map(i => [i.ifIndex, i.speedMbps]));
+  await syncDiscoveredLinks(
+    device.id,
+    neighbors
+      .filter(n => n.device)
+      .map<ResolvedNeighbor>(n => ({
+        localPort: n.localPort,
+        remotePort: n.remotePort,
+        remoteDeviceId: n.device!.id,
+        speedMbps: speedByIf.get(n.ifIndex) ?? 0,
+      }))
+  );
+
+  const status = statusFor(result.cpu, result.ram, settings);
+  // Thresholds win the single reason field because they are what makes the status
+  // Warning; a blocked ping is still visible through icmpAlive.
+  const reason: DeviceStatusReason =
+    status === 'warning' ? 'thresholds' : icmp.alive ? 'ok' : 'icmp_blocked';
+  const snmpMs = Math.round(result.responseMs * 10) / 10;
   const logs: LogInput[] = [];
 
   await prisma.device.update({
     where: { id: device.id },
     data: {
       status,
+      statusReason: reason,
+      icmpAlive: icmp.alive,
       uptime: result.uptime,
       cpu: result.cpu,
       ram: result.ram,
       temp: result.temp,
-      pingMs: Math.round(result.responseMs * 10) / 10,
+      pingMs,
+      snmpMs,
       portsTotal: portStats.portsTotal,
       portsUp: portStats.portsUp,
       trafficInMbps: portStats.trafficInMbps,
@@ -355,19 +587,28 @@ const applyResult = async (
       takenAtMs: BigInt(parseTimestamp(pollTimestamp)),
       cpu: result.cpu,
       ram: result.ram,
-      temp: result.temp,
-      pingMs: Math.round(result.responseMs * 10) / 10,
+      // 0 in history = no sensor; the history route leaves those out of the average
+      temp: result.temp ?? 0,
+      // ICMP round trip, same as Device.pingMs (0 = ping blocked this cycle)
+      pingMs,
       trafficInMbps: portStats.trafficInMbps,
       trafficOutMbps: portStats.trafficOutMbps,
       status,
     },
   });
 
-  // Came back from offline
-  if (device.status === 'offline') {
+  // Came back from offline, or SNMP answers again after ping-only cycles.
+  // Both categories are resolved either way: a device can hold an open "SNMP Not
+  // Responding" from before it went fully offline.
+  if (device.status === 'offline' || wasSilent) {
     await autoResolveAlerts(
       device.name,
       ALERT_CATEGORY.unreachable,
+      `Device answered SNMP again (uptime ${result.uptime})`
+    );
+    await autoResolveAlerts(
+      device.name,
+      ALERT_CATEGORY.snmpSilent,
       `Device answered SNMP again (uptime ${result.uptime})`
     );
     logs.push({
@@ -377,12 +618,24 @@ const applyResult = async (
       tag: '%NETMON-5-DEVICE_RECOVERED',
       message: `Device answering SNMP again after ${device.failCount} failed poll(s), uptime ${result.uptime}`,
     });
+  } else if ((device.statusReason !== null && device.statusReason !== reason) || device.status !== status) {
+    // Every other status change still goes to the Event Log (online <-> warning,
+    // ping starting / stopping to answer). No alert for icmp_blocked: it is only a label.
+    logs.push({
+      severity: reason === 'ok' ? 'Notice' : 'Warning',
+      host: device.name,
+      ip: device.ip,
+      tag: '%NETMON-5-STATUS_CHANGE',
+      message:
+        `Status ${device.status}${device.statusReason ? ` (${device.statusReason})` : ''} -> ${status} (${reason})` +
+        (reason === 'icmp_blocked' ? `: SNMP answers but ping does not (${icmp.error ?? 'timeout'})` : ''),
+    });
   }
 
-  // Resource thresholds — the same rule and copy the frontend used in demo mode
+  // Resource thresholds, from the Settings page (ทก. 2.3.11.1.3)
   const reasons = [
-    result.cpu >= env.cpuThreshold && `CPU ${result.cpu}% (threshold ${env.cpuThreshold}%)`,
-    result.ram >= env.ramThreshold && `Memory ${result.ram}% (threshold ${env.ramThreshold}%)`,
+    result.cpu >= settings.cpuThreshold && `CPU ${result.cpu}% (threshold ${settings.cpuThreshold}%)`,
+    result.ram >= settings.ramThreshold && `Memory ${result.ram}% (threshold ${settings.ramThreshold}%)`,
   ].filter(Boolean) as string[];
 
   if (reasons.length > 0) {
@@ -411,13 +664,116 @@ const applyResult = async (
     );
   }
 
-  // Ports that changed to or from up since the last cycle
-  const previousStatus = new Map(existingPorts.map(p => [p.ifIndex, p.status]));
+  // Temperature (only when the device actually has a sensor we can read)
+  if (result.temp !== null) {
+    if (result.temp >= settings.tempThreshold) {
+      const created = await raiseAlert({
+        deviceName: device.name,
+        deviceIp: device.ip,
+        severity: result.temp >= settings.tempThreshold + 10 ? 'critical' : 'warning',
+        category: ALERT_CATEGORY.temperature,
+        message: `Temperature ${result.temp}°C exceeded the ${settings.tempThreshold}°C threshold.`,
+        messageTh: `อุณหภูมิ ${result.temp}°C เกินเกณฑ์ ${settings.tempThreshold}°C`,
+      });
+      if (created) {
+        logs.push({
+          facility: 'ENVMON',
+          severity: 'Warning',
+          host: device.name,
+          ip: device.ip,
+          tag: '%ENVMON-4-TEMP_HIGH',
+          message: `Temperature ${result.temp}°C, threshold ${settings.tempThreshold}°C`,
+        });
+      }
+    } else {
+      await autoResolveAlerts(
+        device.name,
+        ALERT_CATEGORY.temperature,
+        `Temperature back to ${result.temp}°C (threshold ${settings.tempThreshold}°C)`
+      );
+    }
+  }
+
+  // Per-port alerts still open on this device, so the loops below only touch the
+  // database for ports that actually have something to resolve.
+  const openPortAlerts = new Set(
+    (
+      await prisma.alert.findMany({
+        where: { deviceName: device.name, subject: { not: null }, status: { not: 'resolved' } },
+        select: { category: true, subject: true },
+      })
+    ).map(a => `${a.category}|${a.subject}`)
+  );
+  const hasOpen = (category: string, subject: string): boolean => openPortAlerts.has(`${category}|${subject}`);
+
+  // Port utilisation over the limit (ทก. 2.3.11.1.4). Ports without a known speed are skipped.
+  for (const rate of portStats.rates) {
+    if (rate.speedMbps <= 0) continue;
+    const peak = Math.max(rate.inMbps, rate.outMbps);
+    const percent = Math.round((peak / rate.speedMbps) * 100);
+    if (percent >= settings.portUtilThreshold) {
+      await raiseAlert({
+        deviceName: device.name,
+        deviceIp: device.ip,
+        subject: rate.name,
+        severity: percent >= 95 ? 'critical' : 'warning',
+        category: ALERT_CATEGORY.traffic,
+        message: `${rate.name} at ${percent}% of ${rate.speedMbps} Mbps (in ${rate.inMbps} / out ${rate.outMbps} Mbps), threshold ${settings.portUtilThreshold}%.`,
+        messageTh: `พอร์ต ${rate.name} ใช้งาน ${percent}% ของ ${rate.speedMbps} Mbps เกินเกณฑ์ ${settings.portUtilThreshold}%`,
+      });
+    } else if (hasOpen(ALERT_CATEGORY.traffic, rate.name)) {
+      await autoResolveAlerts(
+        device.name,
+        ALERT_CATEGORY.traffic,
+        `${rate.name} back to ${percent}% utilisation`,
+        rate.name
+      );
+    }
+  }
+
+  // Ports that changed to or from up since the last cycle.
+  // Every change goes to the event log; "connection ports" also raise Down / Recovery alerts
+  // (ทก. 2.3.11.1.1-2). A connection port has an LLDP/CDP neighbour, sits at one end of a
+  // Topology link, or was ticked as monitored. Desk ports going dark at 5 pm stay quiet.
+  const linkedPorts = await linkedPortNames(device.id);
+  const previous = new Map(existingPorts.map(p => [p.ifIndex, p]));
   for (const iface of result.interfaces.filter(i => i.isPhysical)) {
-    const before = previousStatus.get(iface.ifIndex);
+    const before = previous.get(iface.ifIndex);
     if (before === undefined) continue;
     const after = iface.operUp && iface.adminUp ? 'up' : 'down';
-    const wasUp = before === 'up' || before === 'warning' || before === 'error';
+    const wasUp = before.status === 'up' || before.status === 'warning' || before.status === 'error';
+    const watched =
+      before.monitored ||
+      Boolean(before.neighborName) ||
+      neighborByIf.has(iface.ifIndex) ||
+      linkedPorts.has(iface.name.toLowerCase());
+
+    if (watched && wasUp && after === 'down' && iface.adminUp) {
+      const peer = before.neighborName
+        ? ` (to ${before.neighborName}${before.neighborPort ? ` ${before.neighborPort}` : ''})`
+        : '';
+      await raiseAlert({
+        deviceName: device.name,
+        deviceIp: device.ip,
+        subject: iface.name,
+        severity: 'critical',
+        category: ALERT_CATEGORY.portDown,
+        message: `Link down on ${iface.name}${peer}: the port lost carrier (cable cut or far end down).`,
+        messageTh: `พอร์ต ${iface.name}${peer} หลุดการเชื่อมต่อ (สายขาดหรืออุปกรณ์ปลายทางดับ)`,
+      });
+    } else if (after === 'up' && hasOpen(ALERT_CATEGORY.portDown, iface.name)) {
+      // Recovery Alert: resolving sends the "back to normal" Telegram/email
+      await autoResolveAlerts(device.name, ALERT_CATEGORY.portDown, `${iface.name} link is up again`, iface.name);
+    } else if (!iface.adminUp && hasOpen(ALERT_CATEGORY.portDown, iface.name)) {
+      // Shut down on purpose from the Ports page: not a fault any more
+      await autoResolveAlerts(
+        device.name,
+        ALERT_CATEGORY.portDown,
+        `${iface.name} was administratively shut down`,
+        iface.name
+      );
+    }
+
     if (wasUp && after === 'down') {
       logs.push({
         facility: 'LINK',
@@ -427,7 +783,8 @@ const applyResult = async (
         tag: '%LINK-3-UPDOWN',
         message: `Interface ${iface.name}, changed state to down`,
       });
-    } else if (!wasUp && after === 'up') {
+    }
+    if (!wasUp && after === 'up') {
       logs.push({
         facility: 'LINK',
         severity: 'Notice',
@@ -445,87 +802,122 @@ const applyResult = async (
 
 // ---------------------------------------------------------------- cycle + scheduler
 
-let cycleInFlight: Promise<PollCycleSummary> | null = null;
+interface CycleRun {
+  promise: Promise<PollCycleSummary>;
+  /** undefined = full cycle (every device + APs) */
+  deviceIds?: Set<string>;
+}
+
+let cycleInFlight: CycleRun | null = null;
 let timer: NodeJS.Timeout | null = null;
 let lastSummary: PollCycleSummary | null = null;
 
 /**
- * Poll every enabled device once.
+ * Poll every enabled device once (or only `deviceIds`).
  *
- * Concurrent calls share one run: the Refresh button and the scheduler firing at the
+ * Only one cycle runs at a time: the Refresh button and the scheduler firing at the
  * same moment must not double-poll a device, which would halve every traffic delta.
+ * A request joins the running cycle when that cycle covers it (a full cycle covers
+ * everything; a partial one covers the same or a superset of devices). Otherwise it
+ * waits for the running cycle to finish and then runs its own, so a scheduled full
+ * cycle is never answered with the summary of a one-device refresh.
  */
 export const runPollCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => {
-  if (cycleInFlight) return cycleInFlight;
-
-  cycleInFlight = (async (): Promise<PollCycleSummary> => {
-    const started = Date.now();
-    const startedAt = nowTimestamp(new Date(started));
-    const settings = await getSettings();
-
-    const all = await prisma.device.findMany({
-      where: deviceIds ? { id: { in: deviceIds } } : undefined,
-      orderBy: { name: 'asc' },
-    });
-    const pollable = all.filter(d => d.pollEnabled);
-    const timeoutMs = settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs;
-
-    const outcomes = await mapLimit(pollable, env.snmp.concurrency, async device => {
-      const pollTimestamp = nowTimestamp();
-      const result = await pollDevice(targetFromDevice(device, { timeoutMs }));
-      try {
-        const applied = await applyResult(device, result, pollTimestamp);
-        return { device, ...applied };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to store poll result';
-        console.error(`[poller] ${device.name}: ${message}`);
-        return { device, ok: false, error: message, responseMs: result.responseMs };
-      }
-    });
-
-    if (outcomes.some(o => o.ok)) {
-      await refreshVlanRollups();
-    }
-    await syncTopologyStatus();
-    await pruneTelemetry();
-    await pruneLogs();
-
-    const finished = Date.now();
-    const summary: PollCycleSummary = {
-      startedAt,
-      finishedAt: nowTimestamp(new Date(finished)),
-      durationMs: finished - started,
-      polled: pollable.length,
-      reachable: outcomes.filter(o => o.ok).length,
-      failed: outcomes.filter(o => !o.ok).length,
-      skipped: all.length - pollable.length,
-      devices: outcomes.map(o => ({
-        id: o.device.id,
-        name: o.device.name,
-        ip: o.device.ip,
-        ok: o.ok,
-        error: o.error,
-        responseMs: o.responseMs,
-      })),
-    };
-
-    lastSummary = summary;
-    events.publish({
-      type: 'telemetry',
-      at: summary.finishedAt,
-      polled: summary.polled,
-      reachable: summary.reachable,
-      failed: summary.failed,
-    });
-
-    return summary;
-  })();
-
-  try {
-    return await cycleInFlight;
-  } finally {
-    cycleInFlight = null;
+  while (cycleInFlight) {
+    const current = cycleInFlight;
+    const covered =
+      !current.deviceIds || (deviceIds !== undefined && deviceIds.every(id => current.deviceIds!.has(id)));
+    if (covered) return current.promise;
+    await current.promise.catch(() => undefined);
   }
+
+  // Claim the slot synchronously, before any await, so a second caller cannot slip in
+  const run = { deviceIds: deviceIds ? new Set(deviceIds) : undefined } as CycleRun;
+  cycleInFlight = run;
+  run.promise = (async (): Promise<PollCycleSummary> => {
+    try {
+      return await executeCycle(deviceIds);
+    } finally {
+      // Cleared before the promise settles, so waiters that wake up see the slot free
+      if (cycleInFlight === run) cycleInFlight = null;
+    }
+  })();
+  return run.promise;
+};
+
+/** One poll cycle. Only runPollCycle() calls this, which guarantees one at a time. */
+const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => {
+  const started = Date.now();
+  const startedAt = nowTimestamp(new Date(started));
+  const settings = await getSettings();
+
+  const all = await prisma.device.findMany({
+    where: deviceIds ? { id: { in: deviceIds } } : undefined,
+    orderBy: { name: 'asc' },
+  });
+  const pollable = all.filter(d => d.pollEnabled);
+  const timeoutMs = settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs;
+
+  const outcomes = await mapLimit(pollable, env.snmp.concurrency, async device => {
+    const pollTimestamp = nowTimestamp();
+    // One ICMP echo alongside the SNMP poll, inside the same cycle: no extra loop and
+    // never more often than snmpInterval (ทก. 2.4.6, constant pinging floods the network)
+    const [result, icmp] = await Promise.all([
+      pollDevice(targetFromDevice(device, { timeoutMs })),
+      ping(device.ip, timeoutMs),
+    ]);
+    try {
+      const applied = await applyResult(device, result, icmp, pollTimestamp, settings);
+      return { device, ...applied };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to store poll result';
+      console.error(`[poller] ${device.name}: ${message}`);
+      return { device, ok: false, error: message, responseMs: result.responseMs };
+    }
+  });
+
+  if (outcomes.some(o => o.ok)) {
+    await refreshVlanRollups(settings);
+  }
+  // APs ride the same cycle, but only on a full cycle, not a single-device refresh
+  if (!deviceIds) {
+    await pollAccessPoints(timeoutMs).catch(error =>
+      console.error('[poller] access points:', error instanceof Error ? error.message : error)
+    );
+  }
+  await syncTopologyStatus();
+  await pruneTelemetry();
+  await pruneLogs();
+
+  const finished = Date.now();
+  const summary: PollCycleSummary = {
+    startedAt,
+    finishedAt: nowTimestamp(new Date(finished)),
+    durationMs: finished - started,
+    polled: pollable.length,
+    reachable: outcomes.filter(o => o.ok).length,
+    failed: outcomes.filter(o => !o.ok).length,
+    skipped: all.length - pollable.length,
+    devices: outcomes.map(o => ({
+      id: o.device.id,
+      name: o.device.name,
+      ip: o.device.ip,
+      ok: o.ok,
+      error: o.error,
+      responseMs: o.responseMs,
+    })),
+  };
+
+  lastSummary = summary;
+  events.publish({
+    type: 'telemetry',
+    at: summary.finishedAt,
+    polled: summary.polled,
+    reachable: summary.reachable,
+    failed: summary.failed,
+  });
+
+  return summary;
 };
 
 /** Delete telemetry older than TELEMETRY_RETENTION_HOURS so SQLite stays small. */
@@ -535,6 +927,24 @@ const pruneTelemetry = async (): Promise<void> => {
 };
 
 export const getLastCycleSummary = (): PollCycleSummary | null => lastSummary;
+
+/**
+ * A cycle summary as a given role may see it. Viewers keep the counts and the
+ * per-device ok flag but not the error text or response times, which are device
+ * detail (ทก. 2.3.6.2.3).
+ */
+export const summaryForRole = (
+  summary: PollCycleSummary,
+  role: string
+): Omit<PollCycleSummary, 'devices'> & {
+  devices: Array<Pick<PollCycleSummary['devices'][number], 'id' | 'name' | 'ip' | 'ok'> & Partial<PollCycleSummary['devices'][number]>>;
+} => {
+  if (role === 'Admin' || role === 'Engineer') return summary;
+  return {
+    ...summary,
+    devices: summary.devices.map(({ id, name, ip, ok }) => ({ id, name, ip, ok })),
+  };
+};
 
 /**
  * Start the scheduler.

@@ -1,0 +1,123 @@
+/* Agent Office: pixel-art look with plain CSS (no images needed). */
+:root {
+  --px: 4px;               /* one "pixel" of the art */
+  --ink: #1b1b2a;
+  --wall: #3b4a6b;
+  --wall-dark: #2c3853;
+  --floor-a: #c9a978;
+  --floor-b: #bf9d6b;
+  --desk: #8a5a36;
+  --desk-top: #a8703f;
+  --ui: #10131c;
+  --ui-2: #1a1f2d;
+  --text: #e8ecf3;
+  --muted: #8b93a7;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--ui); color: var(--text);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Tahoma", monospace; }
+body { display: grid; grid-template-rows: auto 1fr auto; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px;
+  background: var(--ui-2); border-bottom: var(--px) solid #000; letter-spacing: 1px; font-size: 13px; }
+.brand { font-weight: 700; display: flex; gap: 8px; align-items: center; }
+.dot { width: 10px; height: 10px; background: #ef4444; box-shadow: 0 0 0 2px #000; }
+.dot.live { background: var(--ok); }
+.stats { color: var(--muted); }
+
+/* ---- stage: fixed 960x560 world, scaled to fit */
+.stage-wrap { overflow: hidden; display: grid; place-items: center; min-height: 0; padding: 8px; }
+.stage { position: relative; width: 960px; height: 560px; transform-origin: center; image-rendering: pixelated;
+  box-shadow: 0 0 0 var(--px) #000, 0 12px 0 #000; }
+.wall { position: absolute; inset: 0 0 auto 0; height: 96px; background:
+  repeating-linear-gradient(90deg, var(--wall) 0 46px, var(--wall-dark) 46px 48px);
+  border-bottom: 8px solid #222; }
+.window { position: absolute; top: 18px; width: 96px; height: 52px; background: linear-gradient(#9bd3ff, #cdeaff);
+  box-shadow: 0 0 0 var(--px) #222, inset 0 -6px 0 #7fb7e3; }
+.window:nth-child(1) { left: 40px; } .window:nth-child(2) { left: 160px; }
+.clock { position: absolute; top: 22px; right: 220px; padding: 6px 8px; background: #111; color: var(--ok);
+  font-size: 14px; box-shadow: 0 0 0 var(--px) #555; }
+.board { position: absolute; top: 20px; right: 24px; width: 176px; padding: 10px 6px; text-align: center;
+  background: #2f5d3a; color: #e8f5e9; font-size: 11px; box-shadow: 0 0 0 var(--px) #6b4423; }
+.floor { position: absolute; inset: 104px 0 0 0; background:
+  repeating-conic-gradient(var(--floor-a) 0 25%, var(--floor-b) 0 50%) 0 0 / 32px 32px; }
+
+/* ---- desks */
+.desk { position: absolute; width: 150px; height: 96px; }
+.desk .top { position: absolute; left: 10px; top: 30px; width: 130px; height: 34px; background: var(--desk-top);
+  box-shadow: 0 0 0 var(--px) #000, 0 10px 0 var(--desk), 0 10px 0 var(--px) #000; }
+.desk .monitor { position: absolute; left: 52px; top: 2px; width: 46px; height: 32px; background: #222;
+  box-shadow: 0 0 0 var(--px) #000; }
+.desk .monitor::before { content: ""; position: absolute; inset: 4px; background: #24324d; }
+.desk .monitor::after { content: ""; position: absolute; left: 19px; bottom: -8px; width: 8px; height: 8px; background: #000; }
+.desk.on .monitor::before { background: #0f2a1a; box-shadow: inset 0 0 0 2px var(--ok);
+  background-image: repeating-linear-gradient(#0f2a1a 0 4px, #1f6b3a 4px 6px); animation: scroll 0.8s steps(4) infinite; }
+@keyframes scroll { to { background-position: 0 -24px; } }
+.desk .keyboard { position: absolute; left: 50px; top: 40px; width: 50px; height: 8px; background: #ddd; box-shadow: 0 0 0 2px #000; }
+.desk .mug { position: absolute; left: 112px; top: 36px; width: 10px; height: 12px; background: #e15d5d; box-shadow: 0 0 0 2px #000; }
+.desk .chair { position: absolute; left: 58px; top: 76px; width: 34px; height: 16px; background: #333; box-shadow: 0 0 0 var(--px) #000; }
+.desk .plate { position: absolute; left: 0; right: 0; top: 100px; text-align: center; font-size: 10px; color: #2b1d10;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk.main .top { background: #7c5cc4; box-shadow: 0 0 0 var(--px) #000, 0 10px 0 #5a3f99, 0 10px 0 var(--px) #000; }
+
+/* ---- lounge */
+.lounge { position: absolute; }
+.rug { position: absolute; inset: 0; background: #6d8fb3; opacity: .55; box-shadow: 0 0 0 var(--px) #4b6a8c; }
+.sofa { position: absolute; left: 20px; top: 14px; width: 120px; height: 34px; background: #b5483f;
+  box-shadow: 0 0 0 var(--px) #000, inset 0 -10px 0 #8e352e; }
+.plant { position: absolute; width: 22px; height: 34px; background:
+  linear-gradient(#2f8f46 0 60%, #8a5a36 60%); box-shadow: 0 0 0 3px #000; }
+.plant.p1 { right: 12px; top: 10px; } .plant.p2 { left: 8px; bottom: 10px; }
+.cooler { position: absolute; right: 60px; top: 6px; width: 22px; height: 44px; background:
+  linear-gradient(#9ad7ff 0 45%, #eee 45%); box-shadow: 0 0 0 3px #000; }
+.lounge-label { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: #1e2a3a; opacity: .8; }
+
+/* ---- people: built from blocks, 24x36 drawn at --px scale */
+.person { position: absolute; width: 24px; height: 40px; z-index: 5; transition: none; }
+.person .tag { position: absolute; bottom: 46px; left: 50%; transform: translateX(-50%); padding: 2px 5px;
+  background: rgba(10, 12, 20, .85); color: #fff; font-size: 10px; white-space: nowrap; box-shadow: 0 0 0 2px #000; }
+.person .tag .st { display: inline-block; width: 6px; height: 6px; margin-right: 4px; background: var(--muted); }
+.person.working .tag .st { background: var(--ok); }
+.person .bubble { position: absolute; bottom: 66px; left: 50%; transform: translateX(-50%); max-width: 190px;
+  padding: 3px 6px; background: #fff; color: #111; font-size: 10px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; box-shadow: 0 0 0 2px #000; display: none; }
+.person.working .bubble.show { display: block; }
+.sprite { position: absolute; inset: 0; }
+.sprite > i { position: absolute; display: block; }
+.hair { left: 4px; top: 0; width: 16px; height: 6px; }
+.head { left: 4px; top: 4px; width: 16px; height: 12px; background: #f1c27d; box-shadow: 0 0 0 2px #000; }
+.head::before, .head::after { content: ""; position: absolute; top: 5px; width: 3px; height: 3px; background: #000; }
+.head::before { left: 3px; } .head::after { right: 3px; }
+.body { left: 3px; top: 17px; width: 18px; height: 12px; box-shadow: 0 0 0 2px #000; }
+.arm { top: 18px; width: 4px; height: 10px; box-shadow: 0 0 0 2px #000; }
+.arm.l { left: -2px; } .arm.r { right: -2px; }
+.leg { top: 30px; width: 6px; height: 9px; background: #2d3748; box-shadow: 0 0 0 2px #000; }
+.leg.l { left: 5px; } .leg.r { right: 5px; }
+.person.walking .leg.l { animation: step .36s steps(2) infinite; }
+.person.walking .leg.r { animation: step .36s steps(2) infinite reverse; }
+@keyframes step { 0% { transform: translateY(0); } 100% { transform: translateY(-3px); } }
+.person.walking .sprite { animation: bob .36s steps(2) infinite; }
+@keyframes bob { to { transform: translateY(-1px); } }
+.person.typing .arm { animation: type .18s steps(2) infinite; }
+.person.typing .arm.r { animation-delay: .09s; }
+@keyframes type { to { transform: translateY(-3px); } }
+.person.typing .leg { display: none; }          /* legs hidden under the desk */
+.person.flip .sprite { transform: scaleX(-1); }
+.person img.custom { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.person.visitor .tag { background: rgba(80, 50, 10, .9); }
+
+/* ---- chat / feed */
+.chat { background: var(--ui-2); border-top: var(--px) solid #000; display: grid; grid-template-rows: 1fr auto; height: 190px; }
+.feed { overflow-y: auto; padding: 8px 14px; font-size: 12px; line-height: 1.6; }
+.feed .row { display: flex; gap: 8px; }
+.feed .t { color: var(--muted); flex: none; }
+.feed .who { font-weight: 700; flex: none; }
+.feed .what { color: #cfd6e4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed .sys { color: var(--warn); }
+.composer { display: flex; gap: 8px; padding: 8px 14px; border-top: 2px solid #000; }
+.composer input { flex: 1; padding: 8px 10px; background: #0b0e15; color: var(--text); border: 0;
+  box-shadow: 0 0 0 2px #39415a; font: inherit; }
+.composer input:disabled { color: var(--muted); }
+.composer button { padding: 8px 16px; background: #3b82f6; color: #fff; border: 0; font: inherit; box-shadow: 0 0 0 2px #000; }
+.composer button:disabled { background: #39415a; color: var(--muted); }

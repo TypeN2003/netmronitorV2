@@ -9,8 +9,9 @@ import { getSettings } from '../services/settings.js';
 import { runPollCycle } from '../services/poller.js';
 import { targetFromDevice } from '../snmp/target.js';
 import { withSnmp } from '../snmp/client.js';
-import { IF_ADMIN_STATUS, IF_MIB } from '../snmp/oids.js';
+import { CISCO, IF_ADMIN_STATUS, IF_MIB, Q_BRIDGE } from '../snmp/oids.js';
 import { env } from '../env.js';
+import type { Device } from '@prisma/client';
 
 export const portsRouter = Router();
 
@@ -46,6 +47,127 @@ portsRouter.get(
   })
 );
 
+/** Look up a device and one of its ports by the 1-based number the Ports page shows. */
+const findPort = async (deviceId: string, rawPortId: string) => {
+  const portId = Number(rawPortId);
+  if (!Number.isInteger(portId)) throw new HttpError(400, 'Port id must be a number', 'BAD_PORT');
+  const device = await prisma.device.findUnique({ where: { id: deviceId } });
+  if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
+  const port = await prisma.port.findFirst({ where: { deviceId: device.id, portId } });
+  if (!port) throw new HttpError(404, 'Port not found on this device', 'NOT_FOUND');
+  return { device, port };
+};
+
+/** The SNMP target used for SETs: the RW community on v2c, the same user on v3. */
+const writeTarget = async (device: Device) => {
+  if (device.snmpVersion === '2c' && !device.snmpWriteCommunity) {
+    throw new HttpError(
+      400,
+      'This device has no SNMP write community configured, so its ports cannot be changed from NetMonitor. ' +
+        'Add one in the device settings, or make the change on the switch itself.',
+      'NO_WRITE_CREDENTIAL'
+    );
+  }
+  const settings = await getSettings();
+  return targetFromDevice(device, {
+    snmpCommunity: device.snmpWriteCommunity ?? device.snmpCommunity,
+    timeoutMs: settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs,
+  });
+};
+
+/**
+ * POST /api/ports/:deviceId/:portId/vlan
+ *
+ * Moves an access port to another VLAN (ทก. 2.3.8.4), over SNMP SET:
+ *   Cisco  -> CISCO-VLAN-MEMBERSHIP-MIB vmVlan.<ifIndex>   (Integer)
+ *   others -> Q-BRIDGE-MIB dot1qPvid.<ifIndex>             (Unsigned32)
+ *
+ * Only the access/native VLAN changes. Trunk allowed-lists are left alone on purpose:
+ * rewriting a trunk from a web form is how a whole floor goes dark.
+ * On Q-BRIDGE agents that also need egress membership set, the switch refuses the SET
+ * and the reason is reported back rather than half-applied.
+ */
+portsRouter.post(
+  '/:deviceId/:portId/vlan',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { vlan } = z.object({ vlan: z.number().int().min(1).max(4094) }).parse(req.body);
+    const { device, port } = await findPort(req.params.deviceId, req.params.portId);
+
+    const known = await prisma.vlan.findUnique({ where: { id: vlan } });
+    if (!known) {
+      throw new HttpError(
+        400,
+        `VLAN ${vlan} does not exist yet. Create it on the VLAN page (and on the switch) first.`,
+        'UNKNOWN_VLAN'
+      );
+    }
+    if (port.vlan === vlan) {
+      res.json(serializePort(port));
+      return;
+    }
+
+    const target = await writeTarget(device);
+    // vendor holds the label the collector stored, e.g. "Cisco Systems"
+    const isCisco = /cisco/i.test(device.vendor);
+    try {
+      await withSnmp(target, session =>
+        isCisco
+          ? session.setInt(`${CISCO.vmVlan}.${port.ifIndex}`, vlan)
+          : session.setGauge(`${Q_BRIDGE.dot1qPvid}.${port.ifIndex}`, vlan)
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'SNMP SET failed';
+      await writeLog({
+        severity: 'Error',
+        host: device.name,
+        ip: device.ip,
+        tag: '%NETMON-3-VLAN_SET_FAILED',
+        message: `${authorOf(req.user!)} tried to move ${port.name} to VLAN ${vlan} but the device refused: ${message}`,
+      });
+      throw new HttpError(502, `The device refused the change: ${message}`, 'SNMP_SET_FAILED');
+    }
+
+    const updated = await prisma.port.update({
+      where: { id: port.id },
+      data: { vlan, vlanName: known.name },
+    });
+    await writeLog({
+      facility: 'LINK',
+      severity: 'Notice',
+      host: device.name,
+      ip: device.ip,
+      tag: '%NETMON-5-PORT_VLAN',
+      message: `${authorOf(req.user!)} moved ${port.name} from VLAN ${port.vlan} to VLAN ${vlan} (${known.name})`,
+    });
+    void runPollCycle([device.id]).catch(() => undefined);
+    res.json(serializePort(updated));
+  })
+);
+
+/**
+ * PATCH /api/ports/:deviceId/:portId/monitored
+ *
+ * Mark a port as a connection port, so it raises Down / Recovery alerts even without an
+ * LLDP neighbour or a Topology link (e.g. the uplink to a server or a non-LLDP switch).
+ */
+portsRouter.patch(
+  '/:deviceId/:portId/monitored',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { monitored } = z.object({ monitored: z.boolean() }).parse(req.body);
+    const { device, port } = await findPort(req.params.deviceId, req.params.portId);
+    const updated = await prisma.port.update({ where: { id: port.id }, data: { monitored } });
+    await writeLog({
+      facility: 'LINK',
+      severity: 'Info',
+      host: device.name,
+      ip: device.ip,
+      tag: '%NETMON-6-PORT_MONITOR',
+      message: `${authorOf(req.user!)} ${monitored ? 'started' : 'stopped'} alerting on link changes of ${port.name}`,
+    });
+    res.json(serializePort(updated));
+  })
+);
+
 /**
  * POST /api/ports/:deviceId/:portId/admin
  *
@@ -59,29 +181,8 @@ portsRouter.post(
   '/:deviceId/:portId/admin',
   asyncHandler(async (req: AuthedRequest, res) => {
     const { adminUp } = z.object({ adminUp: z.boolean() }).parse(req.body);
-    const portId = Number(req.params.portId);
-    if (!Number.isInteger(portId)) throw new HttpError(400, 'Port id must be a number', 'BAD_PORT');
-
-    const device = await prisma.device.findUnique({ where: { id: req.params.deviceId } });
-    if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
-
-    const port = await prisma.port.findFirst({ where: { deviceId: device.id, portId } });
-    if (!port) throw new HttpError(404, 'Port not found on this device', 'NOT_FOUND');
-
-    if (device.snmpVersion === '2c' && !device.snmpWriteCommunity) {
-      throw new HttpError(
-        400,
-        'This device has no SNMP write community configured, so its ports cannot be changed from NetMonitor. ' +
-          'Add one in the device settings, or make the change on the switch itself.',
-        'NO_WRITE_CREDENTIAL'
-      );
-    }
-
-    const settings = await getSettings();
-    const target = targetFromDevice(device, {
-      snmpCommunity: device.snmpWriteCommunity ?? device.snmpCommunity,
-      timeoutMs: settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs,
-    });
+    const { device, port } = await findPort(req.params.deviceId, req.params.portId);
+    const target = await writeTarget(device);
 
     try {
       await withSnmp(target, session =>

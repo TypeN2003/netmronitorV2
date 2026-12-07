@@ -290,7 +290,7 @@ export const SnmpTestPanel: React.FC<SnmpTestPanelProps> = ({ isTesting, result,
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
             <div>
               <span className="opacity-70 block">{t('cpu')}</span>
               {result.metrics.cpu}%
@@ -298,6 +298,10 @@ export const SnmpTestPanel: React.FC<SnmpTestPanelProps> = ({ isTesting, result,
             <div>
               <span className="opacity-70 block">{t('ram')}</span>
               {result.metrics.ram}%
+            </div>
+            <div>
+              <span className="opacity-70 block">{t('tempShort')}</span>
+              {result.metrics.temp === null ? t('noTempSensor') : `${result.metrics.temp}°C`}
             </div>
             <div>
               <span className="opacity-70 block">{t('uptime')}</span>

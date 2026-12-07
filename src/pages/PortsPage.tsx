@@ -17,10 +17,15 @@ import {
   Server,
 } from 'lucide-react';
 import { PortInfo } from '../types';
+import { SwitchFaceplate } from '../components/ports/SwitchFaceplate';
 
 export const PortsPage: React.FC = () => {
   const { t } = useLanguage();
-  const { devices, portsByDevice, togglePortState } = useNetworkData();
+  const { devices, portsByDevice, vlans, togglePortState, setPortVlan, setPortMonitored } = useNetworkData();
+  // VLAN picked in the port panel, applied with an SNMP SET (ทก. 2.3.8.4)
+  const [vlanDraft, setVlanDraft] = useState<number | null>(null);
+  const [isSettingVlan, setIsSettingVlan] = useState(false);
+  const [portActionOk, setPortActionOk] = useState<string | null>(null);
   // A shut/no-shut is a real SNMP write that the device can refuse
   const [portActionError, setPortActionError] = useState<string | null>(null);
   const [isTogglingPort, setIsTogglingPort] = useState(false);
@@ -53,6 +58,42 @@ export const PortsPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedDeviceId, devices]);
 
+  // A different port starts with no pending VLAN change and no stale messages
+  useEffect(() => {
+    setVlanDraft(null);
+    setPortActionError(null);
+    setPortActionOk(null);
+  }, [selectedPort?.id, selectedDeviceId]);
+
+  // A SET to a switch that is not answering would only time out
+  const canChangePorts =
+    (isAdmin || isEngineer) && devices.find(d => d.id === selectedDeviceId)?.status !== 'offline';
+
+  const applyVlan = async () => {
+    if (!selectedPort || vlanDraft === null || vlanDraft === selectedPort.vlan) return;
+    setPortActionError(null);
+    setPortActionOk(null);
+    setIsSettingVlan(true);
+    const res = await setPortVlan(selectedDeviceId, selectedPort.id, vlanDraft);
+    setIsSettingVlan(false);
+    if (!res.success) {
+      setPortActionError(res.error ?? t('portChangeFailed'));
+      return;
+    }
+    const name = vlans.find(v => v.id === vlanDraft)?.name ?? `VLAN${vlanDraft}`;
+    setSelectedPort(prev => (prev ? { ...prev, vlan: vlanDraft, vlanName: name } : prev));
+    setPortActionOk(`${selectedPort.name} → VLAN ${vlanDraft} (${name})`);
+    setVlanDraft(null);
+  };
+
+  const toggleMonitored = async () => {
+    if (!selectedPort) return;
+    const next = !selectedPort.monitored;
+    const res = await setPortMonitored(selectedDeviceId, selectedPort.id, next);
+    if (!res.success) setPortActionError(res.error ?? t('portChangeFailed'));
+    else setSelectedPort(prev => (prev ? { ...prev, monitored: next } : prev));
+  };
+
   const handleSelectDevice = (id: string) => {
     setSelectedDeviceId(id);
     setSelectedPort(null);
@@ -61,10 +102,6 @@ export const PortsPage: React.FC = () => {
 
   const currentPorts = portsByDevice[selectedDeviceId] || [];
   const currentDevice = devices.find(d => d.id === selectedDeviceId);
-
-  // Group ports into Odd (top row: 1, 3, 5...) and Even (bottom row: 2, 4, 6...)
-  const oddPorts = currentPorts.filter(p => p.id % 2 !== 0);
-  const evenPorts = currentPorts.filter(p => p.id % 2 === 0);
 
   type PortState = 'up' | 'down' | 'warning' | 'error' | 'sfp';
   const getPortState = (port: PortInfo): PortState => {
@@ -75,73 +112,10 @@ export const PortsPage: React.FC = () => {
     return 'up';
   };
 
-  // Solid fills so link state reads at a glance; down ports are hollow with a dashed outline
-  const portStyles: Record<PortState, { cell: string; notch: string }> = {
-    up: {
-      cell: 'bg-emerald-500 dark:bg-emerald-600 border-emerald-600 dark:border-emerald-500 text-white hover:bg-emerald-600 dark:hover:bg-emerald-500',
-      notch: 'bg-emerald-800/40',
-    },
-    sfp: {
-      cell: 'bg-purple-500 dark:bg-purple-600 border-purple-600 dark:border-purple-500 text-white hover:bg-purple-600 dark:hover:bg-purple-500',
-      notch: 'bg-purple-900/40',
-    },
-    // Faulty port (bad cable, err-disabled): solid red so broken ports stand out from unused ones
-    error: {
-      cell: 'bg-rose-500 dark:bg-rose-600 border-rose-600 dark:border-rose-500 text-white hover:bg-rose-600 dark:hover:bg-rose-500',
-      notch: 'bg-rose-900/40',
-    },
-    warning: {
-      cell: 'bg-amber-400 dark:bg-amber-500 border-amber-500 dark:border-amber-400 text-amber-950 hover:bg-amber-500 dark:hover:bg-amber-400',
-      notch: 'bg-amber-900/30',
-    },
-    down: {
-      cell: 'bg-white dark:bg-slate-800/70 border-dashed border-slate-300 dark:border-slate-600 text-slate-400 dark:text-slate-500 hover:border-slate-400 dark:hover:border-slate-500',
-      notch: 'bg-slate-200 dark:bg-slate-700',
-    },
-  };
-
   const portCounts = currentPorts.reduce(
     (acc, p) => ({ ...acc, [getPortState(p)]: acc[getPortState(p)] + 1 }),
     { up: 0, down: 0, warning: 0, error: 0, sfp: 0 } as Record<PortState, number>
   );
-
-  const renderPort = (port: PortInfo, row: 'top' | 'bottom') => {
-    const style = portStyles[getPortState(port)];
-    const notch = (
-      <div className={`w-5 h-2 ${style.notch} ${row === 'top' ? 'rounded-b-sm' : 'rounded-t-sm'}`}></div>
-    );
-    const label = <span className="text-xs font-mono font-bold leading-none">{port.id}</span>;
-    const vlan = <span className="text-[10px] font-mono leading-none opacity-80">V{port.vlan}</span>;
-    return (
-      <button
-        key={port.id}
-        onClick={() => {
-          setPortActionError(null);
-          setSelectedPort(port);
-        }}
-        title={`Port ${port.name} · ${port.status.toUpperCase()} · VLAN ${port.vlan}`}
-        className={`h-14 min-w-0 rounded-md border-2 flex flex-col items-center justify-between py-1 transition-colors ${style.cell} ${
-          selectedPort?.id === port.id
-            ? 'ring-2 ring-offset-2 ring-cyan-500 ring-offset-slate-50 dark:ring-offset-slate-950'
-            : ''
-        }`}
-      >
-        {row === 'top' ? (
-          <>
-            {label}
-            {notch}
-            {vlan}
-          </>
-        ) : (
-          <>
-            {vlan}
-            {notch}
-            {label}
-          </>
-        )}
-      </button>
-    );
-  };
 
   const getPortIndicatorColor = (port: PortInfo) => {
     if (!port.adminUp || port.status === 'down') return 'bg-slate-400 dark:bg-slate-600';
@@ -204,18 +178,18 @@ export const PortsPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
             {(
               [
-                ['up', t('portUp'), 'bg-emerald-500 border-emerald-600'],
-                ['error', t('portError'), 'bg-rose-500 border-rose-600'],
-                ['down', t('portDown'), 'bg-white dark:bg-slate-800 border-dashed border-slate-400 dark:border-slate-500'],
-                ['warning', t('portWarning'), 'bg-amber-400 border-amber-500'],
-                ['sfp', '10G SFP+', 'bg-purple-500 border-purple-600'],
+                ['up', t('portUp'), 'bg-emerald-400 shadow-[0_0_6px_1px] shadow-emerald-400/70'],
+                ['error', t('portError'), 'bg-rose-500 shadow-[0_0_6px_1px] shadow-rose-500/70'],
+                ['down', t('portDown'), 'bg-slate-400 dark:bg-slate-600'],
+                ['warning', t('portWarning'), 'bg-amber-400 shadow-[0_0_6px_1px] shadow-amber-400/70'],
+                ['sfp', t('faceplateUplinkUp'), 'bg-sky-400 shadow-[0_0_6px_1px] shadow-sky-400/70'],
               ] as [PortState, string, string][]
             ).map(([state, label, swatch]) => (
               <div
                 key={state}
                 className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700"
               >
-                <span className={`w-3.5 h-3.5 rounded border-2 ${swatch}`}></span>
+                <span className={`w-2.5 h-2.5 rounded-full ${swatch}`}></span>
                 <span className="font-medium text-slate-700 dark:text-slate-200">{label}</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">{portCounts[state]}</span>
               </div>
@@ -223,40 +197,24 @@ export const PortsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Physical Port Faceplate Matrix Grid (Dual Row) */}
-        {currentPorts.length === 0 ? (
+        {/* Front of the switch: RJ45 blocks and fixed uplinks, LEDs from the polled state */}
+        {currentPorts.length === 0 || !currentDevice ? (
           <div className="py-12 text-center text-slate-500 dark:text-slate-400 font-mono text-xs">
-            No interface port matrix provisioned for this device. Please select a Cisco or Aruba Switch.
+            {t('faceplateNoPorts')}
           </div>
         ) : (
-          <div className="overflow-x-auto pb-2">
-            {/* Columns stretch to fill the width; below ~2.5rem per port the panel scrolls instead */}
-            <div
-              className="bg-slate-100 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2"
-              style={{ minWidth: `${Math.max(oddPorts.length, evenPorts.length) * 2.5}rem` }}
-            >
-              {/* Top Row: Odd Ports (1, 3, 5...) */}
-              <div
-                className="grid gap-1.5"
-                style={{ gridTemplateColumns: `repeat(${Math.max(oddPorts.length, 1)}, minmax(0, 1fr))` }}
-              >
-                {oddPorts.map(port => renderPort(port, 'top'))}
-              </div>
-
-              {/* Bottom Row: Even Ports (2, 4, 6...) */}
-              <div
-                className="grid gap-1.5"
-                style={{ gridTemplateColumns: `repeat(${Math.max(evenPorts.length, 1)}, minmax(0, 1fr))` }}
-              >
-                {evenPorts.map(port => renderPort(port, 'bottom'))}
-              </div>
-            </div>
-          </div>
+          <SwitchFaceplate
+            device={currentDevice}
+            ports={currentPorts}
+            selectedPortId={selectedPort?.id ?? null}
+            onSelect={port => {
+              setPortActionError(null);
+              setSelectedPort(port);
+            }}
+          />
         )}
 
-        <div className="mt-2 text-right text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-          Click any port icon to inspect real-time interface telemetry, VLAN tag, duplex, and connected MAC.
-        </div>
+        <div className="mt-2 text-right text-[11px] text-slate-500 dark:text-slate-400">{t('faceplateHint')}</div>
       </div>
 
       {/* Port Detail Modal */}
@@ -334,9 +292,40 @@ export const PortsPage: React.FC = () => {
                   <span className="text-slate-500 dark:text-slate-400 block text-[11px] mb-0.5">
                     {t('vlanAssigned')}
                   </span>
-                  <span className="font-semibold font-mono text-slate-800 dark:text-slate-200">
-                    VLAN {selectedPort.vlan} ({selectedPort.vlanName})
-                  </span>
+                  {canChangePorts && vlans.length > 0 ? (
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={vlanDraft ?? selectedPort.vlan}
+                        onChange={e => setVlanDraft(Number(e.target.value))}
+                        disabled={isSettingVlan}
+                        className="min-w-0 flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                      >
+                        {!vlans.some(v => v.id === selectedPort.vlan) && (
+                          <option value={selectedPort.vlan}>
+                            VLAN {selectedPort.vlan} ({selectedPort.vlanName})
+                          </option>
+                        )}
+                        {vlans.map(v => (
+                          <option key={v.id} value={v.id}>
+                            VLAN {v.id} ({v.name})
+                          </option>
+                        ))}
+                      </select>
+                      {vlanDraft !== null && vlanDraft !== selectedPort.vlan && (
+                        <button
+                          onClick={applyVlan}
+                          disabled={isSettingVlan}
+                          className="px-1.5 py-0.5 rounded bg-cyan-600 text-white text-[10px] font-semibold disabled:opacity-60"
+                        >
+                          {isSettingVlan ? '…' : t('applyVlan')}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="font-semibold font-mono text-slate-800 dark:text-slate-200">
+                      VLAN {selectedPort.vlan} ({selectedPort.vlanName})
+                    </span>
+                  )}
                 </div>
 
                 <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/50">
@@ -364,7 +353,19 @@ export const PortsPage: React.FC = () => {
                   {t('connectedMacHost')}
                 </span>
                 <div className="font-semibold text-slate-900 dark:text-white">
-                  {selectedPort.connectedDevice || 'No LLDP neighbor / Disconnected'}
+                  {selectedPort.neighborName ? (
+                    <>
+                      {selectedPort.neighborName}
+                      {selectedPort.neighborPort && (
+                        <span className="font-mono text-[11px] text-cyan-600 dark:text-cyan-400"> · {selectedPort.neighborPort}</span>
+                      )}
+                      <span className="ml-1.5 px-1 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[9px] font-mono align-middle">
+                        LLDP/CDP
+                      </span>
+                    </>
+                  ) : (
+                    selectedPort.connectedDevice || t('noNeighbor')
+                  )}
                 </div>
                 {selectedPort.connectedMac && (
                   <span className="font-mono text-[11px] text-slate-400">{selectedPort.connectedMac}</span>
@@ -378,6 +379,32 @@ export const PortsPage: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Down/Recovery alerts for this port (ทก. 2.3.11.1.1-2) */}
+            {(isAdmin || isEngineer) && (
+              <label className="mt-3 flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedPort.monitored || selectedPort.neighborName)}
+                  disabled={Boolean(selectedPort.neighborName)}
+                  onChange={toggleMonitored}
+                  className="mt-0.5"
+                />
+                <span>
+                  {t('portMonitored')}
+                  <span className="block text-[10px] text-slate-400">
+                    {selectedPort.neighborName ? t('portMonitoredAuto') : t('portMonitoredHint')}
+                  </span>
+                </span>
+              </label>
+            )}
+
+            {portActionOk && (
+              <div className="mt-3 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                <span>{portActionOk}</span>
+              </div>
+            )}
 
             {/* Why the last attempt was refused — a wrong/absent write community, usually */}
             {portActionError && (

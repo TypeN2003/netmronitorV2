@@ -178,6 +178,25 @@ export const notifyRecovery = async (input: {
   }
 };
 
+/**
+ * A security event (ทก. 2.3.11.2.1, e.g. an Admin signed in). Bypasses the minimum
+ * severity and the cooldown on purpose: every sign-in is worth knowing about, but it
+ * still goes through the send queue. Never throws.
+ */
+export const notifySecurityEvent = async (heading: string, rows: Array<[string, string]>): Promise<void> => {
+  try {
+    const settings = await getSettings();
+    if (!isEnabled(settings)) return;
+    const html =
+      `\u{1F510} <b>NetMonitor — ${escapeHtml(heading)}</b>\n` +
+      rows.map(([label, value]) => `<b>${escapeHtml(label)}:</b> ${escapeHtml(value)}`).join('\n');
+    const result = await enqueue(() => sendTelegramMessage(settings.telegramBotToken, settings.telegramChatId, html));
+    if (!result.ok) console.warn(`[telegram] could not send security notice: ${result.error}`);
+  } catch (error) {
+    console.warn('[telegram] security notice failed:', error instanceof Error ? error.message : error);
+  }
+};
+
 /** What the Test button sends. Reports the real outcome, including Telegram's reason. */
 export const sendTestMessage = async (token: string, chatId: string, by: string): Promise<TelegramResult> => {
   const html =

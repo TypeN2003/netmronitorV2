@@ -65,10 +65,20 @@ model Device {
   uptime         String  @default("-")
   cpu            Int     @default(0)
   ram            Int     @default(0)
-  temp           Int     @default(0)
+  // null = the agent has no temperature sensor we know how to read
+  temp           Int?
   portsTotal     Int     @default(0)
   portsUp        Int     @default(0)
+  // ICMP echo round trip (ทก. 2.4.2.2); 0 when the device did not answer ping
   pingMs         Float   @default(0)
+  // SNMP response time of the last successful poll (ทก. 2.4.2.1); 0 when SNMP did not answer
+  snmpMs         Float   @default(0)
+  // Why the status is what it is: ok | thresholds | icmp_timeout | snmp_silent | icmp_blocked.
+  // null = never polled since this column was added
+  statusReason   String?
+  // Result of the last ICMP echo, kept apart from statusReason because a device can be
+  // both over a threshold and blocking ping. null = not pinged yet
+  icmpAlive      Boolean?
   trafficInMbps  Float   @default(0)
   trafficOutMbps Float   @default(0)
   lastSeen       String  @default("Never")
@@ -130,6 +140,13 @@ model Port {
   adminUp         Boolean @default(true)
   portType        String  @default("RJ45") // RJ45 | SFP+ | QSFP
 
+  // Learned over LLDP / CDP: who is plugged into this port
+  neighborName    String?
+  neighborPort    String?
+  // Raise Down/Recovery alerts for this port. Ports with an LLDP/CDP neighbour or a
+  // topology link are watched automatically; this flag adds any other port by hand.
+  monitored       Boolean @default(false)
+
   // Raw counters kept so the next poll can turn deltas into rates.
   // Errors are judged on the delta, otherwise a port that had CRCs last year stays red forever.
   lastInOctets    BigInt?
@@ -157,14 +174,79 @@ model Vlan {
   description     String  @default("")
   // true when the collector learned this VLAN from a device rather than a human adding it
   discovered      Boolean @default(false)
+
+  // ---- Where it lives and what it is for: building -> floor -> room -> devices ----
+  // Building and floor are the same list as the floor plans on the Access Points page
+  floorId    String?
+  room       String  @default("")
+  purpose    String  @default("other") // pc | server | ap | management | voice | other
+  // manual = a person set it, so rules leave it alone; rule = a VlanRule matched;
+  // auto = no rule matched, purpose guessed from the name
+  assignedBy String  @default("auto")
+  ruleId     String?
+
+  floorRef Floor?    @relation(fields: [floorId], references: [id], onDelete: SetNull)
+  rule     VlanRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@index([floorId])
 }
 
-// ------------------------------------------- wireless (RUCKUS One is V2; stays empty until then)
+/**
+ * Places VLANs automatically from the faculty's numbering plan, e.g. "VLAN 101-199 is
+ * Building 78" or "10.78.1.x is floor 1". Every condition that is set must match; the
+ * lowest sortOrder wins. A VLAN a person placed by hand (assignedBy = manual) is skipped.
+ */
+model VlanRule {
+  id           String  @id
+  name         String
+  sortOrder    Int     @default(0)
+  vlanFrom     Int?
+  vlanTo       Int?
+  subnetPrefix String  @default("") // matches the start of the VLAN's subnet, e.g. "10.78.1."
+  nameContains String  @default("") // case-insensitive
+  // What a match assigns; empty leaves that part alone
+  floorId      String?
+  room         String  @default("")
+  purpose      String  @default("") // "" = guess from the VLAN name
+  createdAt    String
+  updatedAt    String
+
+  floorRef Floor? @relation(fields: [floorId], references: [id], onDelete: SetNull)
+  vlans    Vlan[]
+}
+
+// ---------------------------------------------------------------- wireless
+
+/** One floor plan. APs are placed on it as fractions of the image size. */
+model Floor {
+  id        String  @id
+  building  String
+  name      String
+  sortOrder Int     @default(0)
+  // data:image/...;base64,... kept in the row so a copy of the .db file carries the plans too
+  imageData String?
+  createdAt String
+  updatedAt String
+
+  accessPoints AccessPoint[]
+  vlans        Vlan[]
+  vlanRules    VlanRule[]
+}
 
 model AccessPoint {
   id               String @id
   name             String
   ip               String
+  // Position on the floor plan, 0..1 of the image width/height; null = not placed yet
+  floorId          String?
+  x                Float?
+  y                Float?
+  // Up/Down comes from one ICMP ping per polling cycle (services/ap-poller.ts)
+  pollEnabled         Boolean @default(true)
+  lastSeen            String  @default("Never")
+  lastError           String?
+  lastPolledAt        String?
+  pingMs              Float   @default(0)
   mac              String @default("")
   location         String @default("-")
   building         String @default("-")
@@ -183,6 +265,10 @@ model AccessPoint {
   status           String @default("offline")
   model            String @default("")
   uptime           String @default("-")
+
+  floorRef Floor? @relation(fields: [floorId], references: [id], onDelete: SetNull)
+
+  @@index([floorId])
 }
 
 model ClientSession {
@@ -233,6 +319,11 @@ model TopologyLink {
   speed    String
   linkType String // fiber_10g | copper_1g | fiber_40g | trunk
   status   String @default("up") // up | degraded | down
+  // Interface names at each end, e.g. Gi1/0/48 -> Gi1/0/1 (ทก. 2.3.4.3)
+  sourcePort String?
+  targetPort String?
+  // true when the poller created it from LLDP/CDP rather than a human drawing it
+  discovered Boolean @default(false)
 
   @@index([source])
   @@index([target])
@@ -247,6 +338,9 @@ model Alert {
   deviceIp       String
   severity       String // critical | warning | info
   category       String
+  // What inside the device the alert is about (a port name, "VLAN 30"), so two ports
+  // going down are two alerts rather than one. null = the device itself.
+  subject        String?
   message        String
   categoryTh     String?
   messageTh      String?
@@ -310,6 +404,20 @@ model Backup {
   @@index([deviceId])
 }
 
+/** Starting configuration for a new device (ทก. 2.3.8.3). Picked in the Config import dialog. */
+model ConfigTemplate {
+  id          String @id
+  name        String @unique
+  description String @default("")
+  deviceType  String @default("Edge Switch")
+  vendor      String @default("Cisco Systems")
+  format      String @default("cisco_ios") // cisco_ios | fortios | json | generic
+  content     String
+  createdBy   String @default("system")
+  createdAt   String
+  updatedAt   String
+}
+
 // ---------------------------------------------------------------- settings and history
 
 model Settings {
@@ -317,6 +425,14 @@ model Settings {
   snmpInterval          Int     @default(300)
   pingTimeoutMs         Int     @default(2000)
   packetLossThreshold   Int     @default(5)
+  // ---- Alert thresholds (ทก. 2.3.11.1.3 / 2.3.11.1.4) ----
+  cpuThreshold             Int     @default(85)
+  ramThreshold             Int     @default(90)
+  tempThreshold            Int     @default(70) // °C
+  portUtilThreshold        Int     @default(80) // % of the port's negotiated speed
+  vlanTrafficThresholdMbps Int     @default(0) // 0 = off
+  // Telegram/email the moment an Admin account signs in (ทก. 2.3.11.2.1)
+  notifyAdminLogin         Boolean @default(true)
   telegramBotToken      String  @default("")
   telegramChatId        String  @default("")
   // Notifications are on as soon as a token and chat id exist; this switch pauses
@@ -344,7 +460,6 @@ model Settings {
   emailFrom             String  @default("")
   sessionTimeoutMinutes Int     @default(30)
   lastGlobalBackup      String?
-  ruckusOneUrl          String  @default("https://asia.ruckus.cloud")
 }
 
 // One row per device per poll. Feeds the Dashboard and Statistics charts.

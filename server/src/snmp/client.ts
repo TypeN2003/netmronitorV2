@@ -346,6 +346,21 @@ export class SnmpSession {
     });
   }
 
+  /** SET one Unsigned32 / Gauge32 OID, e.g. dot1qPvid when moving a port to another VLAN. */
+  setGauge(oid: string, value: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.session.set(
+        [{ oid: oid.replace(/^\./, ''), type: snmp.ObjectType.Gauge, value }],
+        (error, varbinds) => {
+          if (error) return reject(new SnmpError(error.message, error));
+          const bad = (varbinds ?? []).find(vb => vb && snmp.isVarbindError(vb));
+          if (bad) return reject(new SnmpError(snmp.varbindError(bad)));
+          resolve();
+        }
+      );
+    });
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

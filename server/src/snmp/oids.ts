@@ -96,6 +96,32 @@ export const POE = {
   cpeExtPsePortPwrConsumption: '1.3.6.1.4.1.9.9.402.1.2.1.9',
 } as const;
 
+// ---------------------------------------------------------------- LLDP-MIB (IEEE 802.1AB) + Cisco CDP
+// Neighbour tables: which device and which of its ports sits at the other end of each
+// of our ports. Feeds the port numbers on Topology links (ทก. 2.3.4.3).
+
+export const LLDP = {
+  // lldpLocPortTable, indexed by lldpLocPortNum (not always the ifIndex)
+  lldpLocPortId: '1.0.8802.1.1.2.1.3.7.1.3',
+  lldpLocPortDesc: '1.0.8802.1.1.2.1.3.7.1.4',
+  // lldpRemTable, indexed by timeMark.localPortNum.remIndex
+  lldpRemChassisId: '1.0.8802.1.1.2.1.4.1.1.5',
+  lldpRemPortIdSubtype: '1.0.8802.1.1.2.1.4.1.1.6',
+  lldpRemPortId: '1.0.8802.1.1.2.1.4.1.1.7',
+  lldpRemPortDesc: '1.0.8802.1.1.2.1.4.1.1.8',
+  lldpRemSysName: '1.0.8802.1.1.2.1.4.1.1.9',
+  // lldpRemManAddrTable: the address lives in the index
+  // (timeMark.localPortNum.remIndex.addrSubtype.addrLen.a.b.c.d)
+  lldpRemManAddrIfSubtype: '1.0.8802.1.1.2.1.4.2.1.3',
+} as const;
+
+export const CDP = {
+  // cdpCacheTable, indexed by ifIndex.deviceIndex
+  cdpCacheAddress: '1.3.6.1.4.1.9.9.23.1.2.1.1.4',
+  cdpCacheDeviceId: '1.3.6.1.4.1.9.9.23.1.2.1.1.6',
+  cdpCacheDevicePort: '1.3.6.1.4.1.9.9.23.1.2.1.1.7',
+} as const;
+
 // ---------------------------------------------------------------- HOST-RESOURCES-MIB (RFC 2790)
 
 export const HOST_RESOURCES = {

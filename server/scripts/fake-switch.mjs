@@ -1,7 +1,27 @@
 /**
  * A fake Cisco switch that speaks real SNMP, for testing the collector without hardware.
  *
- *   node scripts/fake-switch.mjs [port] [community]
+ *   node scripts/fake-switch.mjs [port] [community] [--name N] [--peer N] [--peer-port P]
+ *                                [--temp C] [--flap SECONDS] [--ports N] [--uplinks M]
+ *
+ * Modelled on a Cisco C9200L-24T-4X: 24 copper ports GigabitEthernet1/0/1-24 and four
+ * 10G SFP+ uplinks TenGigabitEthernet1/1/1-4.
+ *
+ *   --name       sysName (default Lab-Core-SW-01)
+ *   --peer       LLDP neighbour on the first uplink, Te1/1/1 (default Lab-Dist-SW-01)
+ *   --peer-port  the neighbour's interface (default TenGigabitEthernet1/1/1)
+ *   --temp       chassis temperature in °C (default 44; try 78 to trip the alert)
+ *   --flap       take the first uplink down and up every N seconds, to exercise the
+ *                Port Down / Recovery alerts
+ *   --ports      copper ports (default 24; 48 for a 48-port model)
+ *   --uplinks    SFP+ uplinks (default 4)
+ *
+ * Copper port 8 has a failing cable (CRC errors) and a few ports are unplugged, like a
+ * real access switch. The first uplink is connected; the other uplinks are empty cages.
+ *
+ * Two of them make a linked pair for the Topology port labels:
+ *   node scripts/fake-switch.mjs 11611
+ *   node scripts/fake-switch.mjs 11612 public --name Lab-Dist-SW-01 --peer Lab-Core-SW-01
  *
  * Defaults to udp/11611 with community "public" — an unprivileged port, so it needs no
  * administrator rights. Register it in NetMonitor as 127.0.0.1 with SNMP port 11611.
@@ -13,8 +33,21 @@
  */
 import snmp from 'net-snmp';
 
-const port = Number(process.argv[2]) || 11611;
-const community = process.argv[3] || 'public';
+const positional = process.argv.slice(2).filter((arg, i, all) => !arg.startsWith('--') && !all[i - 1]?.startsWith('--'));
+const flag = (name, fallback) => {
+  const index = process.argv.indexOf(`--${name}`);
+  return index > 0 && process.argv[index + 1] !== undefined ? process.argv[index + 1] : fallback;
+};
+
+const port = Number(positional[0]) || 11611;
+const community = positional[1] || 'public';
+const sysName = flag('name', 'Lab-Core-SW-01');
+const peerName = flag('peer', 'Lab-Dist-SW-01');
+const peerPort = flag('peer-port', 'TenGigabitEthernet1/1/1');
+const temperature = Number(flag('temp', 44));
+const flapSeconds = Number(flag('flap', 0));
+const COPPER = Math.max(1, Number(flag('ports', 24)) || 24);
+const UPLINKS = Math.max(0, Number(flag('uplinks', 4)));
 
 const O = snmp.ObjectType;
 const MA = snmp.MaxAccess;
@@ -63,9 +96,9 @@ scalar(
   'Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.09.03a, ' +
     'RELEASE SOFTWARE (fc1), Copyright (c) 1986-2023 by Cisco Systems, Inc.'
 );
-// 1.3.6.1.4.1.9.1.2494 = Cisco C9300-48P, so the collector picks the Cisco MIBs
+// A Cisco enterprise sysObjectID (1.3.6.1.4.1.9.x), so the collector picks the Cisco MIBs
 scalar('sysObjectID', '1.3.6.1.2.1.1.2', O.OID, '1.3.6.1.4.1.9.1.2494');
-scalar('sysName', '1.3.6.1.2.1.1.5', O.OctetString, 'Lab-Core-SW-01');
+scalar('sysName', '1.3.6.1.2.1.1.5', O.OctetString, sysName);
 scalar('sysLocation', '1.3.6.1.2.1.1.6', O.OctetString, 'Building A - Lab Rack 2');
 
 // sysUpTime has to move, so the uptime string is not frozen
@@ -85,25 +118,40 @@ mib.setScalarValue('sysUpTime', 148 * 86400 * 100);
 
 // ---------------------------------------------------------------- interfaces
 
-const PORT_COUNT = 8;
-const macFor = (i) => Buffer.from([0x00, 0x1a, 0x2b, 0x3c, 0x4d, i]);
+const PORT_COUNT = COPPER + UPLINKS;
+const macFor = (i) => Buffer.from([0x00, 0x1a, 0x2b, 0x3c, 0x4d, i % 256]);
 
-/** Port 1 is a 10G uplink; 2-6 are access ports; 7 is unplugged; 8 has a failing cable. */
+/** Copper ports nobody has plugged into, the way a real access switch looks */
+const UNPLUGGED = new Set([7, 11, 15, 16, 21, 22, 35, 36, 40, 47]);
+/** Access VLANs handed out round-robin; all of them exist in the VTP table below */
+const ACCESS_VLANS = [10, 11, 12, 13, 14, 15, 20];
+
+/** ifIndex 1..COPPER are Gi1/0/x; the uplinks follow as Te1/1/1..n (first one connected). */
 const describe = (i) => {
-  if (i === 1) return { name: `TenGigabitEthernet1/0/${i}`, speedMbps: 10000, up: true, vlan: 1 };
-  if (i === 7) return { name: `GigabitEthernet1/0/${i}`, speedMbps: 0, up: false, vlan: 20 };
-  return { name: `GigabitEthernet1/0/${i}`, speedMbps: 1000, up: true, vlan: i === 8 ? 20 : 10 + i };
+  if (i > COPPER) {
+    const n = i - COPPER;
+    return { name: `TenGigabitEthernet1/1/${n}`, speedMbps: n === 1 ? 10000 : 0, up: n === 1, vlan: 1, uplink: true };
+  }
+  const up = !UNPLUGGED.has(i);
+  return {
+    name: `GigabitEthernet1/0/${i}`,
+    speedMbps: up ? 1000 : 0,
+    up,
+    vlan: i === 8 ? 20 : ACCESS_VLANS[(i - 1) % ACCESS_VLANS.length],
+    uplink: false,
+  };
 };
 
 const ports = Array.from({ length: PORT_COUNT }, (_, index) => {
   const i = index + 1;
   const info = describe(i);
+  const busyUplink = info.uplink && info.up;
   return {
     ifIndex: i,
     ...info,
     // Traffic per second, so the deltas between polls are realistic
-    inBytesPerSecond: info.up ? (i === 1 ? 180_000_000 : 1_200_000 * i) : 0,
-    outBytesPerSecond: info.up ? (i === 1 ? 95_000_000 : 700_000 * i) : 0,
+    inBytesPerSecond: info.up ? (busyUplink ? 180_000_000 : 150_000 * ((i % 9) + 1)) : 0,
+    outBytesPerSecond: info.up ? (busyUplink ? 95_000_000 : 90_000 * ((i % 7) + 1)) : 0,
     inOctets: 10_000_000_000 + i * 1_000_000,
     outOctets: 6_000_000_000 + i * 700_000,
     // Port 8 keeps collecting CRC errors: a bad patch cable
@@ -113,6 +161,8 @@ const ports = Array.from({ length: PORT_COUNT }, (_, index) => {
     lastTick: Date.now(),
   };
 });
+/** The connected uplink: LLDP neighbour, busy traffic, the port --flap toggles */
+const uplink = ports.find(p => p.uplink && p.up) ?? ports[0];
 
 /** Advance the counters to "now" before any column is read. */
 const advance = () => {
@@ -219,7 +269,7 @@ for (const p of ports) {
     toCounter64(p.inOctets),
     toCounter64(p.outOctets),
     p.speedMbps,
-    p.ifIndex === 1 ? 'Uplink to Dist-SW' : `Access port ${p.ifIndex}`,
+    p === uplink ? `Uplink to ${peerName}` : p.uplink ? '' : `Access port ${p.ifIndex}`,
   ]);
 }
 
@@ -284,7 +334,7 @@ table(
     { number: 3, name: 'ciscoEnvMonTemperatureStatusValue', type: O.Gauge },
   ],
   ['ciscoEnvMonTemperatureStatusIndex'],
-  [[1, 38], [2, 44]]
+  [[1, 38], [2, temperature]]
 );
 
 // ---------------------------------------------------------------- VLANs
@@ -294,7 +344,8 @@ table(
   '1.3.6.1.4.1.9.9.68.1.2.2.1',
   [
     { number: 1, name: 'vmMembershipIndex', type: O.Integer },
-    { number: 2, name: 'vmVlan', type: O.Integer },
+    // Writable, so "assign VLAN" on the Ports page can be tested end to end
+    { number: 2, name: 'vmVlan', type: O.Integer, writable: true },
   ],
   ['vmMembershipIndex'],
   ports.map(p => [p.ifIndex, p.vlan])
@@ -335,9 +386,57 @@ table(
   ],
   ['entPhysicalIndex'],
   // class 3 = chassis, which is the row the collector reads for model and firmware
-  [[1, 3, '17.09.03a', 'FOC2448L0AB', 'C9300-48P-A']]
+  [[1, 3, '17.09.03a', 'FOC2448L0AB', `C9200L-${COPPER}T-${UPLINKS}X-E`]]
 );
 
-console.log(`[fake-switch] Lab-Core-SW-01 answering SNMP v2c on udp/${port}, community "${community}"`);
-console.log(`[fake-switch] ${PORT_COUNT} ports: 1 is a 10G uplink, 7 is unplugged, 8 is failing CRC`);
+// ---------------------------------------------------------------- LLDP-MIB
+
+// lldpLocPortTable: local port number 1 is our uplink
+table(
+  'lldpLocPortTable',
+  '1.0.8802.1.1.2.1.3.7.1',
+  [
+    { number: 1, name: 'lldpLocPortNum', type: O.Integer },
+    { number: 3, name: 'lldpLocPortId', type: O.OctetString },
+    { number: 4, name: 'lldpLocPortDesc', type: O.OctetString },
+  ],
+  ['lldpLocPortNum'],
+  [[1, uplink.name, 'Uplink']]
+);
+
+// lldpRemTable, indexed by timeMark.localPortNum.remIndex
+table(
+  'lldpRemTable',
+  '1.0.8802.1.1.2.1.4.1.1',
+  [
+    { number: 1, name: 'lldpRemTimeMark', type: O.TimeTicks },
+    { number: 2, name: 'lldpRemLocalPortNum', type: O.Integer },
+    { number: 3, name: 'lldpRemIndex', type: O.Integer },
+    { number: 6, name: 'lldpRemPortIdSubtype', type: O.Integer },
+    { number: 7, name: 'lldpRemPortId', type: O.OctetString },
+    { number: 8, name: 'lldpRemPortDesc', type: O.OctetString },
+    { number: 9, name: 'lldpRemSysName', type: O.OctetString },
+  ],
+  ['lldpRemTimeMark', 'lldpRemLocalPortNum', 'lldpRemIndex'],
+  // subtype 5 = interfaceName
+  [[0, 1, 1, 5, peerPort, 'Uplink', `${peerName}.lab.local`]]
+);
+
+// ---------------------------------------------------------------- link flapping
+
+if (flapSeconds > 0) {
+  let up = true;
+  setInterval(() => {
+    up = !up;
+    mib.setTableSingleCell('ifTable', 8, [uplink.ifIndex], up ? 1 : 2);
+    console.log(`[fake-switch] ${uplink.name} is now ${up ? 'up' : 'DOWN'}`);
+  }, flapSeconds * 1000);
+}
+
+console.log(`[fake-switch] ${sysName} answering SNMP v2c on udp/${port}, community "${community}"`);
+console.log(`[fake-switch] LLDP: ${uplink.name} <-> ${peerName} ${peerPort}; temperature ${temperature}°C`);
+if (flapSeconds > 0) console.log(`[fake-switch] flapping ${uplink.name} every ${flapSeconds}s`);
+console.log(
+  `[fake-switch] ${COPPER} copper + ${UPLINKS} SFP+ uplinks; port 8 failing CRC; unplugged: ${[...UNPLUGGED].filter(n => n <= COPPER).join(', ')}`
+);
 console.log('[fake-switch] register it as IP 127.0.0.1 with SNMP port', port);

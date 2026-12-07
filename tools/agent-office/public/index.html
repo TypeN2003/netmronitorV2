@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Office · NetMonitor</title>
+  <link rel="stylesheet" href="office.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="dot" id="conn-dot"></span> AGENT OFFICE</div>
+    <div class="stats" id="stats">กำลังเชื่อมต่อ…</div>
+  </header>
+
+  <main class="stage-wrap" id="stage-wrap">
+    <div class="stage" id="stage">
+      <div class="wall">
+        <div class="window"></div><div class="window"></div><div class="clock" id="clock">--:--</div>
+        <div class="board">NETMONITOR · ทก.01</div>
+      </div>
+      <div class="floor" id="floor">
+        <div id="desks"></div>
+        <div class="lounge" id="lounge">
+          <div class="rug"></div>
+          <div class="sofa"></div>
+          <div class="plant p1"></div><div class="plant p2"></div>
+          <div class="cooler"></div>
+          <div class="lounge-label">มุมพัก</div>
+        </div>
+        <div id="people"></div>
+      </div>
+    </div>
+  </main>
+
+  <section class="chat">
+    <div class="feed" id="feed"></div>
+    <form class="composer" id="composer">
+      <input id="chat-input" type="text" placeholder="พิมพ์สั่งงาน agent… (ขั้นถัดไป — ตอนนี้แสดงผลอย่างเดียว)" disabled>
+      <button type="submit" disabled>ส่ง</button>
+    </form>
+  </section>
+
+  <script src="office.js" type="module"></script>
+</body>
+</html>

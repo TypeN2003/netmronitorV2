@@ -4,24 +4,20 @@ import { useLanguage } from '../context/LanguageContext';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import { ConfigImportModal } from '../components/devices/ConfigImportModal';
+import { DeviceDetailPanel } from '../components/devices/DeviceDetailPanel';
+import { StatusReasonTag, snmpUnreadThisCycle } from '../components/devices/StatusReasonTag';
 import {
   Server,
   Search,
-  Filter,
   FileCode2,
-  Network,
-  Trash2,
   Edit,
   CheckCircle2,
   AlertTriangle,
   X,
   HardDrive,
-  Terminal,
-  RefreshCw,
   Radio,
   XCircle,
   PauseCircle,
-  PlayCircle,
 } from 'lucide-react';
 import { NetworkDevice, SnmpProbeResult } from '../types';
 import { api } from '../services/api';
@@ -44,10 +40,11 @@ export const DevicesPage: React.FC = () => {
     pollDeviceNow,
     isLoading,
     connectionError,
+    settings,
   } = useNetworkData();
 
   // Switches with port data show the live count from the Ports page; others keep their inventory figures
-  const portCounts = (device: NetworkDevice) => {
+  const portCounts = (device: NetworkDevice): { up?: number; total?: number } => {
     const ports = portsByDevice[device.id];
     if (!ports?.length) return { up: device.portsUp, total: device.portsTotal };
     return { up: ports.filter(p => p.adminUp && (p.status === 'up' || p.status === 'warning')).length, total: ports.length };
@@ -79,6 +76,8 @@ export const DevicesPage: React.FC = () => {
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   // Device ids currently being polled, so each row can show its own spinner
   const [pollingIds, setPollingIds] = useState<Set<string>>(new Set());
+  // The device whose detail panel is open; looked up in the live list on every render
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   const filteredDevices = devices.filter(d => {
     const q = search.toLowerCase();
@@ -224,14 +223,14 @@ export const DevicesPage: React.FC = () => {
         return (
           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            Online
+            {t('badgeOnline')}
           </span>
         );
       case 'warning':
         return (
           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-amber-600 dark:text-amber-400">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-            Warning
+            {t('badgeWarning')}
           </span>
         );
       case 'offline':
@@ -239,7 +238,7 @@ export const DevicesPage: React.FC = () => {
         return (
           <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-rose-600 dark:text-rose-400">
             <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-            Offline
+            {t('badgeOffline')}
           </span>
         );
     }
@@ -381,6 +380,39 @@ export const DevicesPage: React.FC = () => {
       </div>
 
       {/* Hardware Devices Table */}
+      {(() => {
+        const device = devices.find(d => d.id === detailId);
+        if (!device) return null;
+        return (
+          <DeviceDetailPanel
+            device={device}
+            statusBadge={getStatusBadge(device)}
+            ports={portCounts(device)}
+            formatMbps={formatMbps}
+            settings={settings}
+            canOperate={isAdmin || isEngineer}
+            isAdmin={isAdmin}
+            isPolling={pollingIds.has(device.id)}
+            onClose={() => setDetailId(null)}
+            onInspectPorts={() => navigate(`/ports?device=${device.id}`)}
+            onPollNow={() => handlePollNow(device)}
+            onTogglePolling={() => togglePolling(device)}
+            onEdit={() => {
+              setDetailId(null);
+              openDeviceDialog(device);
+            }}
+            onBackup={() => handleQuickBackup(device)}
+            onDelete={() => {
+              if (confirm(`${t('deleteDeviceConfirm')} ${device.name}?`)) {
+                setDetailId(null);
+                deleteDevice(device.id);
+              }
+            }}
+          />
+        );
+      })()}
+
+      <p className="text-[11px] text-slate-400 -mb-2">{t('detailOpenHint')}</p>
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -400,13 +432,12 @@ export const DevicesPage: React.FC = () => {
                     <th className="py-3 px-4 text-right">{t('portsUp')}</th>
                   </>
                 )}
-                <th className="py-3 px-4 text-center">{t('actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-sans">
               {filteredDevices.length === 0 ? (
                 <tr>
-                  <td colSpan={isViewer ? 8 : 11} className="py-8 text-center text-slate-400">
+                  <td colSpan={isViewer ? 7 : 10} className="py-8 text-center text-slate-400">
                     {t('devicesEmpty')}
                   </td>
                 </tr>
@@ -414,14 +445,27 @@ export const DevicesPage: React.FC = () => {
                 filteredDevices.map(device => (
                   <tr
                     key={device.id}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors group"
+                    onClick={() => setDetailId(device.id)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDetailId(device.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    title={t('detailOpenHint')}
+                    className={`cursor-pointer transition-colors group focus:outline-none focus-visible:bg-cyan-50 dark:focus-visible:bg-cyan-950/30 ${
+                      detailId === device.id
+                        ? 'bg-cyan-50 dark:bg-cyan-950/30'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
                   >
                     {/* Device Name */}
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                         {device.name}
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono">{device.mac}</div>
+                      {device.mac && <div className="text-[10px] text-slate-400 font-mono">{device.mac}</div>}
                     </td>
 
                     {/* IP */}
@@ -454,6 +498,7 @@ export const DevicesPage: React.FC = () => {
                       title={device.status === 'offline' && device.lastError ? device.lastError : undefined}
                     >
                       {getStatusBadge(device)}
+                      <StatusReasonTag device={device} className="mt-1 block w-fit mx-auto" />
                     </td>
 
                     {/* Uptime */}
@@ -464,127 +509,44 @@ export const DevicesPage: React.FC = () => {
                     {/* Device details (CPU/RAM, traffic, ports): Admin & Engineer only, per scope 2.3.6.2.3 Viewer sees status only */}
                     {!isViewer && (
                       <>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums">
-                      <div className={device.cpu > 80 ? 'text-rose-500 font-bold' : 'text-slate-700 dark:text-slate-300'}>
-                        CPU: {device.cpu}%
+                    {(() => {
+                      // icmp_timeout / snmp_silent: SNMP read nothing this cycle, so 0 means unknown, not 0%
+                      const noSnmp = snmpUnreadThisCycle(device);
+                      const isOver = (v: number | null | undefined, limit: number) => !noSnmp && typeof v === 'number' && v >= limit;
+                      const pct = (v?: number) => (noSnmp || typeof v !== 'number' ? '—' : `${v}%`);
+                      return (
+                    <td className="py-3 px-4 text-right font-mono tabular-nums" title={noSnmp ? t('noSnmpReadThisCycle') : undefined}>
+                      <div className={isOver(device.cpu, settings.cpuThreshold) ? 'text-rose-500 font-bold' : 'text-slate-700 dark:text-slate-300'}>
+                        CPU: {pct(device.cpu)}
                       </div>
-                      <div className="text-[10px] text-slate-400">RAM: {device.ram}%</div>
+                      <div className={`text-[10px] ${isOver(device.ram, settings.ramThreshold) ? 'text-rose-500 font-bold' : 'text-slate-400'}`}>
+                        RAM: {pct(device.ram)}
+                      </div>
+                      {/* ทก. 2.3.1.5. null = no sensor answered, which is said rather than shown as 0 */}
+                      <div
+                        className={`text-[10px] ${isOver(device.temp, settings.tempThreshold) ? 'text-rose-500 font-bold' : 'text-slate-400'}`}
+                        title={device.temp === null ? t('noTempSensor') : undefined}
+                      >
+                        {t('tempShort')}: {typeof device.temp !== 'number' || noSnmp ? '—' : `${device.temp}°C`}
+                      </div>
                     </td>
+                      );
+                    })()}
 
                     {/* Traffic In / Out */}
                     <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
-                      <div className="text-cyan-600 dark:text-cyan-400">↓ {formatMbps(device.trafficInMbps)}</div>
-                      <div className="text-[10px] text-slate-400">↑ {formatMbps(device.trafficOutMbps)}</div>
+                      <div className="text-cyan-600 dark:text-cyan-400">↓ {snmpUnreadThisCycle(device) ? '—' : formatMbps(device.trafficInMbps)}</div>
+                      <div className="text-[10px] text-slate-400">↑ {snmpUnreadThisCycle(device) ? '—' : formatMbps(device.trafficOutMbps)}</div>
                     </td>
 
                     {/* Ports UP / Total */}
                     <td className="py-3 px-4 text-right font-mono tabular-nums">
-                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">{portCounts(device).up}</span>
-                      <span className="text-slate-400"> / {portCounts(device).total}</span>
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">{portCounts(device).up ?? '—'}</span>
+                      <span className="text-slate-400"> / {portCounts(device).total ?? '—'}</span>
                     </td>
                       </>
                     )}
 
-                    {/* Actions */}
-                    <td className="py-3 px-4 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        {/* Inspect Ports (Admin & Engineer) */}
-                        {!isViewer && (
-                          <button
-                            onClick={() => navigate('/ports')}
-                            title={t('inspectPorts')}
-                            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-cyan-500 transition-colors"
-                          >
-                            <Network className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-
-                        {/* SSH via PuTTY (Admin & Engineer): ssh:// link handled by tools/ssh-handler */}
-                        {!isViewer &&
-                          (device.status === 'offline' ? (
-                            <span
-                              title={t('sshOffline')}
-                              className="p-1.5 rounded text-slate-300 dark:text-slate-600 cursor-not-allowed"
-                            >
-                              <Terminal className="w-3.5 h-3.5" />
-                            </span>
-                          ) : (
-                            <a
-                              href={`ssh://${device.ip}`}
-                              title={`${t('sshConnect')} (${device.ip})`}
-                              className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-emerald-500 transition-colors"
-                            >
-                              <Terminal className="w-3.5 h-3.5" />
-                            </a>
-                          ))}
-
-                        {/* Poll this device now, instead of waiting for the next cycle */}
-                        {(isAdmin || isEngineer) && (
-                          <button
-                            onClick={() => handlePollNow(device)}
-                            disabled={pollingIds.has(device.id)}
-                            title={t('pollNow')}
-                            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-cyan-500 transition-colors disabled:opacity-50"
-                          >
-                            <RefreshCw
-                              className={`w-3.5 h-3.5 ${pollingIds.has(device.id) ? 'animate-spin text-cyan-500' : ''}`}
-                            />
-                          </button>
-                        )}
-
-                        {/* Pause polling without removing the device from the inventory */}
-                        {(isAdmin || isEngineer) && (
-                          <button
-                            onClick={() => togglePolling(device)}
-                            title={device.pollEnabled === false ? t('resumePolling') : t('pausePolling')}
-                            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-amber-500 transition-colors"
-                          >
-                            {device.pollEnabled === false ? (
-                              <PlayCircle className="w-3.5 h-3.5 text-amber-500" />
-                            ) : (
-                              <PauseCircle className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
-
-                        {/* Edit device: location, rack and the SNMP settings (Admin & Engineer) */}
-                        {(isAdmin || isEngineer) && (
-                          <button
-                            onClick={() => openDeviceDialog(device)}
-                            title={t('editDeviceTitle')}
-                            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-amber-500 transition-colors"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-
-                        {/* Quick Backup Snapshot (Admin & Engineer) */}
-                        {(isAdmin || isEngineer) && (
-                          <button
-                            onClick={() => handleQuickBackup(device)}
-                            title={t('quickSnapshot')}
-                            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-emerald-500 transition-colors"
-                          >
-                            <HardDrive className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-
-                        {/* Delete Device (Admin ONLY) */}
-                        {isAdmin && (
-                          <button
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete ${device.name}?`)) {
-                                deleteDevice(device.id);
-                              }
-                            }}
-                            title={t('deleteDevice')}
-                            className="p-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
                   </tr>
                 ))
               )}

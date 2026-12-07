@@ -5,13 +5,58 @@
 ## โปรเจกต์คืออะไร
 
 NetMonitor: เว็บเฝ้าระวังอุปกรณ์เครือข่ายและ AP ของคณะ เป็นโครงงานพิเศษ (ปริญญานิพนธ์) สาขา INET
-ขอบเขตงานอ้างอิงจากเอกสาร **ทก.01** ข้อ 2.3 (2.3.1–2.3.10) ทุกฟีเจอร์ควรตรงกับข้อในเอกสารนี้
+ขอบเขตงานอ้างอิงจากเอกสาร **ทก.01 ฉบับที่ผ่านการพิจารณาแล้ว** ฉบับข้อความอยู่ที่ [docs/tk01.md](docs/tk01.md)
+ข้อ 2.3 (2.3.1–2.3.11) ทุกฟีเจอร์ต้องตรงกับข้อในเอกสารนี้
+(ฉบับแก้ไขเพิ่ม: อุณหภูมิ 2.3.1.5, Topology ถึงชั้น Access + หมายเลขพอร์ตบนเส้น 2.3.4.1/2.3.4.3,
+ตำแหน่ง AP ตามชั้น 2.3.5.1.2, Template / กำหนด VLAN ให้พอร์ต 2.3.8.3–2.3.8.4 และเงื่อนไขแจ้งเตือนทั้งหมด 2.3.11)
 
 **เวอร์ชัน 2 = ต่อกับอุปกรณ์จริงแล้ว:** มี backend ใน `server/` ดึงข้อมูลผ่าน SNMP v2c/v3 จริง
 เก็บใน SQLite ผ่าน Prisma ไม่มี mock data และไม่ใช้ `localStorage` เก็บข้อมูลอุปกรณ์อีกแล้ว
-(เหลือแค่ธีม ภาษา และ JWT)
-ยังไม่ทำ: RUCKUS One API, รับ Syslog UDP 514, ดึง Config ผ่าน SSH
-(Telegram และอีเมลส่งจริงได้แล้ว)
+(เหลือแค่ธีม ภาษา และ JWT) — ทก. ข้อ 2.7.1.5–2.7.1.7 ยังบรรยาย V1 (UI + Mock Data, ยังไม่มี Express) ซึ่งเก่ากว่าโค้ดแล้ว
+**กำลังจะทำ (ผู้ใช้เลือกแล้ว):** รับ Syslog UDP 514 (ทก. 2.3.7.4), ดึง Config ผ่าน SSH (ทก. 2.3.8.2)
+ไม่ทำ: RUCKUS One API (Telegram และอีเมลส่งจริงได้แล้ว)
+
+## Tech stack
+
+| ส่วน | ที่ใช้ | อ้างอิง ทก. |
+|---|---|---|
+| หน้าเว็บ | React + TypeScript + Vite, Tailwind CSS (utility class ในตัว component), Recharts | 2.7.1.2–2.7.1.3, 2.10 |
+| สองภาษา | `src/context/LanguageContext.tsx` (`t('key')`, th/en) | 2.3.9 |
+| Backend / Collector | Node.js + Express (REST API + SSE), zod ตรวจ input, JWT | 2.4.2.3, 2.6.2 |
+| ดึงข้อมูลอุปกรณ์ | SNMP v2c/v3 (`net-snmp`) สำหรับ Router/Switch/Server; ICMP ping (คำสั่ง `ping` ของ OS) สำหรับ AP | 2.3.1, 2.4.2.1–2.4.2.2 |
+| ฐานข้อมูล | SQLite ผ่าน Prisma | 2.6.2 |
+| แจ้งเตือน | Telegram Bot API, อีเมล (nodemailer) | 2.3.7.5, 2.3.11 |
+| ทดสอบ | fake-switch (SNMP agent ปลอม), scope-check, ui-check (Chrome headless), EVE-NG (เมื่อมีเครื่อง) | 2.5.5, 2.7.1.4 |
+
+## กฎขอบเขต: งานทุกชิ้นต้องตรงกับ ทก.01
+
+- **ทุกงาน (ฟีเจอร์, แก้บัค, เทสต์, เนื้อหาเล่ม) ต้องอ้างข้อใน [docs/tk01.md](docs/tk01.md) ได้** ระบุเลขข้อในคำอธิบายงาน/commit (เช่น `ทก. 2.3.11.1.4`)
+- งานที่ไม่มีข้อใดรองรับ = **นอกขอบเขต** ต้องถามผู้ใช้ก่อนทำ อย่าเพิ่มเองเพราะ "น่าจะดี"
+- ถ้าโค้ดต่างจาก ทก. โดยผู้ใช้ตัดสินใจเอง ให้บันทึกในหัวข้อ "การตัดสินใจที่ผู้ใช้เลือกแล้ว" ด้านล่าง (เล่มต้องอธิบายเหตุผลได้)
+- ตารางว่าข้อไหนทำแล้ว ไฟล์ไหน เทสต์อะไร อยู่ที่ `docs/scope-matrix.md` (ดูแลโดย agent `lead`)
+
+## ทีม AI Agent (`.claude/agents/`)
+
+ผู้ใช้แบ่งงานแบบ: คนหนึ่งเขียนโค้ดเป็นหลัก อีกคนทำเอกสารและทดสอบ
+งานที่อยากให้ช่วยมากที่สุด: ทดสอบให้ผ่านทุกข้อ ทก., เขียนเล่มบทที่ 3–5, ทำ Syslog/SSH ที่ยังขาด, ตรวจขอบเขตและแก้บัค
+
+| Agent | หน้าที่ | ข้อ ทก. หลัก | แก้โค้ดได้ไหม |
+|---|---|---|---|
+| `lead` | แตกงาน จับคู่กับข้อ ทก. ดูแล `docs/scope-matrix.md` ตรวจรอบสุดท้าย | 2.3, 2.5 | ไม่ (เฉพาะ `docs/`) |
+| `backend-collector` | Express API, SNMP/ICMP poller, Alert, Telegram/อีเมล, Prisma | 2.3.1, 2.3.5, 2.3.7, 2.3.11 | ได้ |
+| `network-integration` | Syslog UDP 514, SSH ดึง Config, นำเข้า/สำรอง Config, Template, SNMP SET พอร์ต/VLAN | 2.3.7.4, 2.3.8 | ได้ |
+| `frontend` | React + Tailwind, สองภาษา, ค้นหา/กรอง, ซ่อนเมนูตามสิทธิ์ | 2.3.2, 2.3.4, 2.3.9, 2.3.10, 2.10 | ได้ |
+| `tester` | เทสต์อัตโนมัติ, แผน lab EVE-NG, ผลทดสอบ + หลักฐานใน `docs/testing/` | 2.3 ทุกข้อ, 2.5.5 | เฉพาะเทสต์/เอกสารทดสอบ |
+| `reviewer` | ตรวจ diff: บัค, สิทธิ์, ความลับ, กฎในไฟล์นี้ | 2.3.6, 2.3.11.2 | ไม่ (รายงานอย่างเดียว) |
+| `thesis-writer` | เล่มบทที่ 3–5 ภาษาไทย ใน `docs/thesis/` | 2.1–2.8 | ไม่ (เฉพาะ `docs/thesis/`) |
+
+ลำดับงานปกติ: `lead` แตกงาน → agent ที่รับผิดชอบทำ → `reviewer` ตรวจ → `tester` ทดสอบและเก็บหลักฐาน → `thesis-writer` สรุปลงเล่ม
+
+## กฎอุปกรณ์จริง
+
+- **ตอนนี้ยังไม่มีอุปกรณ์จริง** ทดสอบกับ fake-switch และเตรียมแผน EVE-NG ไว้
+- เมื่อมีอุปกรณ์จริง (สวิตช์ห้องแล็บ, AP ของคณะ): **อ่านอย่างเดียว** (SNMP GET/WALK, ping)
+- SNMP SET (ปิด/เปิดพอร์ต, เปลี่ยน VLAN) และ SSH เข้าอุปกรณ์จริง **ต้องได้รับอนุญาตจากผู้ใช้ทุกครั้ง** ทำได้อิสระเฉพาะกับ fake-switch (`127.0.0.x`) หรือ lab EVE-NG
 
 ## คำสั่ง
 
@@ -31,7 +76,9 @@ npm run dev                    # http://localhost:3000 (proxy /api ไป 4000 �
 ./node_modules/.bin/tsc --noEmit                 # type ฝั่ง frontend
 ./node_modules/.bin/vite build                   # build ผ่านไหม
 cd server && npx tsc --noEmit -p tsconfig.json   # type ฝั่ง backend
-cd server && bash scripts/smoke-test.sh          # ทดสอบ API 66 ข้อ (ต้องรัน fake-switch ก่อน)
+cd server && bash scripts/smoke-test.sh          # ทดสอบ API 66 ข้อ (ต้องรัน fake-switch ก่อน, ต้องมี python ใน PATH)
+cd server && node scripts/scope-check.mjs        # ทดสอบฟีเจอร์ ทก. ฉบับแก้ไข 32 ข้อ (DB ใหม่ + fake-switch 2 ตัว ดูหัวไฟล์)
+cd server && node scripts/icmp-check.mjs         # สถานะ ICMP+SNMP, Alert, สิทธิ์ Viewer 81 ข้อ (API :4001 + DB + fake-switch 11621/11622 ของตัวเอง ไม่แตะ :4000)
 cd server && node scripts/ui-check.mjs           # เปิดทุกหน้าใน Chrome headless แล้วรายงานที่พัง
 ```
 
@@ -49,10 +96,19 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 
 ถ้าหน้าไหนพัง ใช้ `node scripts/ui-probe.mjs /ports` ดูข้อความที่ render จริงทั้งหน้า
 (ใน Git Bash ต้องใส่ `MSYS_NO_PATHCONV=1` ข้างหน้า ไม่งั้น `/ports` จะถูกแปลงเป็น path ของ Windows)
+ใส่ `PROBE_SCREENSHOT=shot.png` เพื่อเก็บภาพหน้าจอด้วย (`PROBE_TALL=1` = หน้าต่างสูง 2400px)
+ข้อ "missing expected text: CSW1 ..." ใน ui-check คือชื่ออุปกรณ์ใน lab EVE-NG จริง ถ้าทดสอบกับ fake-switch จะขึ้นเสมอ
+ข้อ "hardcoded mock value: 10.10.0.1" ขึ้นถ้า DB มีอุปกรณ์ IP นั้นจริง (หัวเว็บแสดงอุปกรณ์ต้นทาง) ไม่ใช่ค่าที่ hardcode
+ทดสอบ ui-check แบบ Viewer: `KEEP=1 node scripts/icmp-check.mjs` แล้วใช้บัญชี `icmp-viewer@netmonitor.internal` / `ViewerTest-2026` (ดูหัวไฟล์)
+แผน lab และผลทดสอบอยู่ที่ `docs/testing/` (`eve-ng-lab.md`, `results/`)
 
 **ทดสอบโดยไม่มีอุปกรณ์จริง:** `cd server && node scripts/fake-switch.mjs`
-สร้างสวิตช์ Cisco ปลอมที่พูด SNMP จริงบน udp/11611 (พอร์ต 8 มี CRC error, CPU เกินเกณฑ์)
+สร้างสวิตช์ Cisco ปลอมที่พูด SNMP จริงบน udp/11611 แบบ C9200L-24T-4X: ทองแดง Gi1/0/1–24 + Uplink 10G SFP+ Te1/1/1–4
+(Te1/1/1 ต่ออยู่และมีเพื่อนบ้าน LLDP, พอร์ต 8 มี CRC error, ถอดสายไว้บางพอร์ต, CPU เกินเกณฑ์)
 เพิ่มในหน้าเว็บด้วย IP `127.0.0.1` พอร์ต SNMP `11611`
+ตัวเลือก: `--ports 48` `--uplinks 4` (จำนวนพอร์ต), `--name` `--peer` `--peer-port` (เพื่อนบ้าน LLDP ของ Te1/1/1), `--temp 78` (เกินเกณฑ์อุณหภูมิ),
+`--flap 6` (Te1/1/1 ขึ้น/ลงทุก 6 วิ ทดสอบ Port Down/Recovery) และ vmVlan เขียนได้ (ทดสอบกำหนด VLAN)
+รันสองตัว (`11611` + `11612 --name Lab-Dist-SW-01`) แล้วเพิ่มเป็น `127.0.0.1` / `127.0.0.2` จะได้เส้น Topology พร้อมเลขพอร์ต
 
 **npm install ฝั่ง frontend ต้องใช้ `--legacy-peer-deps`** เพราะ `package.json` ปิน `esbuild ^0.25`
 แต่ `vite@8` ต้องการ `^0.27 || ^0.28` (ปัญหาเดิมของโปรเจกต์ `esbuild` ไม่ได้ถูก import ที่ไหนเลย
@@ -114,7 +170,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   ตอน render ครั้งแรก `devices`/`vlans`/`portsByDevice` ยังว่าง ค่าที่ตั้งไว้จะค้างผิดตลอด
   ต้องใช้ `useEffect` ที่มี dependency เป็นข้อมูลนั้นด้วย (เคยพลาดที่ `PortsPage` —
   หน้าพอร์ตว่างเปล่าเพราะ fallback ไปที่ id ของข้อมูลจำลองเดิม `dev-core-01`)
-- **ไฟล์บางไฟล์เป็น CRLF** (เช่น `AccessPointsPage.tsx`) ถ้าแก้ด้วยสคริปต์ต้องจัดการ line ending
+- **ไฟล์บางไฟล์เป็น CRLF** (เช่น `DashboardPage.tsx`, `DevicesPage.tsx`, `api.ts`, `LanguageContext.tsx`; `AccessPointsPage.tsx` เป็น LF) ถ้าแก้ด้วยสคริปต์ต้องจัดการ line ending
 - **อย่าเพิ่มช่องตั้งค่าที่ไม่มีผลจริง** ผู้ใช้ขอให้ลบทุกช่องที่ไม่มีโค้ดใช้ค่า (ดูการตัดสินใจด้านล่าง)
 - commit เฉพาะเมื่อผู้ใช้สั่ง, ไม่ commit `node_modules/`; ทำงานบน branch `ui-theme-topology-improvements` แล้วเปิด PR เข้า `main`
   (เครื่องนี้ไม่มี `gh` CLI ให้ส่งลิงก์ compare แบบกรอก title/body ไว้ให้ผู้ใช้กดเอง)
@@ -133,8 +189,17 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 
 ## การตัดสินใจที่ผู้ใช้เลือกแล้ว (อย่าย้อนกลับโดยไม่ถาม)
 
-- **แหล่งข้อมูล = SNMP v2c/v3 เท่านั้น** ผู้ใช้เลือกไม่เอา ICMP ping, Syslog listener, SSH backup
-  และ Telegram จริงในรอบนี้ `pingMs` จึงเป็นเวลาตอบของ SNMP ไม่ใช่ ICMP
+- **สถานะอุปกรณ์ = ICMP + SNMP** (ผู้ใช้เปลี่ยนจาก SNMP อย่างเดียว, ทก. 2.4.2.2) ping 1 ครั้งต่ออุปกรณ์ในรอบ polling เดิม ไม่มี loop แยก (2.4.6)
+  ping ไม่ได้ + SNMP ไม่ได้ = Offline (Critical); ping ได้ + SNMP ไม่ตอบ = Warning `snmp_silent` (Alert Warning);
+  ping ไม่ได้ + SNMP ได้ = Online ป้าย `icmp_blocked` (ไม่แจ้ง — firewall บล็อก ICMP ไม่ใช่เครื่องล่ม); `pingMs` = ICMP, `snmpMs` = เวลาตอบ SNMP
+  CPU/RAM/Traffic/พอร์ตยังมาจาก SNMP; AP ใช้ ICMP อย่างเดียว (เดิมไม่เอา Syslog listener / SSH backup แต่ผู้ใช้เปลี่ยนใจ ให้ทำแล้ว ดูหัวข้อด้านบน)
+- **Viewer ได้แค่ข้อมูลสถานะจาก API** (ทก. 2.3.6.2.3) ไม่ได้ CPU/RAM/Traffic/lastError — กันที่ serialize ฝั่งเซิร์ฟเวอร์ ไม่ใช่แค่ซ่อนบนหน้าจอ
+  ครอบคลุม bootstrap, devices, `/:id/status` (ไม่มี rttMs), AP (`serializeAccessPointForRole`), Settings (`serializeSettingsForRole` เหลือเกณฑ์ + snmpInterval),
+  `/telemetry/history` (resource ว่าง เหลือ traffic) และ SSE (ไม่ส่ง alert/syslog, ตรวจ role ซ้ำทุก heartbeat ถ้าเปลี่ยน/ระงับจะส่ง event `session` แล้วปิด)
+  Viewer สั่ง poll / refresh ไม่ได้ (403)
+- **กัน Alert กระพริบ:** จาก snmp_silent ต้อง ping หาย 2 รอบติดจึงแจ้ง Unreachable (ตัวนับ `pendingUnreachable` อยู่ใน memory);
+  offline → snmp_silent ปิด Unreachable แบบเงียบ (`notify:false`) ส่ง "กลับมาปกติ" เฉพาะเมื่อ SNMP กลับมา;
+  รอบที่ SNMP อ่านไม่ได้ไม่เขียนสถานะพอร์ต (คงค่าล่าสุดที่อ่านได้ ไม่ให้ Port Down หาย/ไม่ลง UPDOWN ปลอม)
 - **ไม่มีข้อมูลจำลอง** DB เริ่มว่าง มี seed แค่บัญชี Admin (+ อุปกรณ์ตัวอย่างถ้าตั้ง `SEED_DEVICE_IP`)
 - **เพิ่มอุปกรณ์ได้ 2 ทาง:** ทดสอบ SNMP ผ่าน หรือมีไฟล์ Config อย่างน้อยหนึ่งอย่าง
   (เดิมบังคับต้องมี Config — ผ่อนลงเพราะอุปกรณ์จริงที่ยืนยันตัวตนด้วย SNMP แล้ว
@@ -144,13 +209,39 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **ธีมเริ่มต้น = สว่าง**, **ภาษาเริ่มต้น = ไทย**, **หน้าแรก = Login** (ไม่มี auto-login)
 - **SNMP Polling เริ่มต้น 300 วินาที (5 นาที)** เพื่อลด Traffic (ตามผลสัมภาษณ์ใน ทก. 2.4.6)
 - **นำเข้า Config = สร้างอุปกรณ์ใหม่** (ไม่ใช่ deploy ลงอุปกรณ์เดิม); ปุ่ม "เพิ่มอุปกรณ์" แบบกรอกมือถูกแทนด้วยปุ่มไปหน้า Backup
-- **Topology ไม่แสดงชั้น Access:** แสดงแค่ Internet → Firewall → Core → แถว Distribution (จัดกึ่งกลางใต้ Core)
+- **Topology ถึงชั้น Access แล้ว (ทก. ฉบับแก้ไข 2.3.4.1):** tier 5 = Access Switch (ชนิด node `edge_ap`, อุปกรณ์ประเภท Edge Switch)
+- **แผนผังแบ่งแถบตามชั้น:** แต่ละชั้นมีได้หลายบรรทัด บรรทัดละ 6 ตัว (`PER_LINE`) สูงบรรทัดละ 150px
+  ความสูงตั้งต้น Core ลงไป: ชั้น 1–3 = 1 บรรทัด, Distribution = 2, Access = 3 (`TIER_DEFAULT_LINES`) ชั้นที่เต็มจะงอกบรรทัดเพิ่มและดันชั้นล่างลง
+  `tierBands()` มีสองที่ต้องตรงกัน: `server/src/services/topology.ts` (วางโหนด) และ `src/pages/TopologyPage.tsx` (วาดแถบ)
+  สร้างอุปกรณ์จาก Config แล้ว `layoutTiers()` จัดแถวของชั้นนั้นและชั้นที่ต่ำกว่าให้อยู่กึ่งกลาง ลูกอยู่ใต้แม่ ชั้นที่สูงกว่าไม่ขยับ
+  ปุ่ม "จัดเรียงตามชั้น" (โหมดแก้ไข, `POST /api/topology/auto-layout`) จัดทั้งผัง; ลากย้ายเองได้ตามเดิม
+- **เลขพอร์ตบนเส้น Topology มาจาก LLDP/CDP** (`readNeighbors()` ใน collector, `syncDiscoveredLinks()` ใน `services/topology.ts`)
+  แต่ละสวิตช์เป็นเจ้าของชื่อพอร์ตฝั่งตัวเอง ถ้าคนพิมพ์เลขพอร์ตเองในหน้า Topology (`discovered=false`) poller จะไม่ทับ
+  poller ไม่สร้าง node เอง ต้องมีอุปกรณ์ทั้งสองฝั่งอยู่บนแผนผังก่อน
 - **อุปกรณ์ Offline จำลอง:** `Dist-SW-Library` (10.10.0.4) ใส่กลับทุกครั้งที่โหลด เพื่อใช้เดโม
 - **พอร์ตเสีย = สีแดง:** พอร์ต 24 (CRC) และ 36 (err-disabled) ทุกสวิตช์; ส้ม = error เล็กน้อย; เทา = ไม่ได้เสียบ
-- **Wi-Fi ใช้ RUCKUS One ของคณะ:** เมนู "จุดกระจายสัญญาณไร้สาย" เปิด URL จาก Settings ในแท็บใหม่
-  (ฝัง iframe ไม่ได้ เพราะ RUCKUS One ส่ง `X-Frame-Options: DENY`) ค่าเริ่มต้น `https://asia.ruckus.cloud`
+- **หน้า AP = แผนผังชั้น (ทก. 2.3.5.1.2):** อัปโหลดรูปผังชั้น (เก็บ base64 ในตาราง `Floor` ≤ 4 MB) แล้ววาง AP เป็นจุด (x,y = 0..1)
+  Up/Down มาจาก **ICMP ping** ไปที่ IP ของ AP ทุกรอบ Polling (`services/ap-poller.ts`, `utils/ping.ts` เรียกคำสั่ง `ping` ของ OS
+  ไม่ต้องรันเป็น root) ผู้ใช้สั่งให้ AP ใช้ ICMP อย่างเดียว ไม่มีช่อง SNMP ในฟอร์ม AP — **เป็นข้อยกเว้นเดียวของ "SNMP เท่านั้น"**
+  timeout ใช้ค่า `pingTimeoutMs` ในหน้าตั้งค่า
+  **ลบลิงก์ RUCKUS One ออกแล้ว** (ช่องตั้งค่า + ปุ่มในหน้า AP) ผู้ใช้บอกว่าไม่ได้ใช้ อย่าใส่กลับโดยไม่ถาม
 - **ไม่แสดงรหัสผ่านผู้ใช้ในตาราง Users** (แม้แต่ Admin)
 - **Alert มี 3 ระดับ** (Critical/Warning/Info) ส่วน Syslog ใช้ระดับตาม RFC 5424 ตั้งใจให้ต่างกัน
+  ทก. ฉบับแก้ไขเขียนแค่ Warning/Critical แต่ผู้ใช้เลือกเก็บ Info ไว้ (ใช้กับ Recovery / แจ้งเข้าสู่ระบบ)
+- **เกณฑ์แจ้งเตือนอยู่ในตาราง Settings** (`cpuThreshold` `ramThreshold` `tempThreshold` `portUtilThreshold` `vlanTrafficThresholdMbps`)
+  แก้ได้ในหน้าตั้งค่า poller อ่านทุกรอบ ค่าใน `.env` (`CPU_ALERT_THRESHOLD`/`RAM_ALERT_THRESHOLD`) ใช้แค่ตอนสร้างแถว Settings ครั้งแรก
+- **Alert ระดับพอร์ต/VLAN ใช้ฟิลด์ `subject`** (เช่นชื่อพอร์ต) กันซ้ำด้วย deviceName+category+subject ทำให้สองพอร์ตหลุด = สอง Alert
+- **Port Down/Recovery แจ้งเฉพาะ "พอร์ตเชื่อมต่อ":** มีเพื่อนบ้าน LLDP/CDP, อยู่ปลายเส้น Topology หรือติ๊ก `monitored` ในหน้าพอร์ต
+  พอร์ตเครื่องผู้ใช้ไม่แจ้ง (ไม่งั้นปิดคอมตอนเย็น = Alert วิกฤตทุกวัน) แต่ทุกการเปลี่ยนสถานะยังลง Event Log
+- **ผู้ใช้ทุกบัญชีเข้าสู่ระบบ = ส่ง Telegram/อีเมลทันที** (ทก. 2.3.11.2.1 เขียนแค่ Admin แต่ผู้ใช้เลือกให้แจ้งทุก role)
+  ใช้สวิตช์ `notifyAdminLogin` เดิม (ชื่อคอลัมน์คงไว้ ไม่ต้อง migrate) ข้ามตัวกรองระดับและคูลดาวน์ หัวข้อข้อความบอก role
+  ล็อกอินผิดและเปลี่ยนรหัสผ่านลง Event Log
+- **กำหนด VLAN ให้พอร์ต = SNMP SET จริง** Cisco ใช้ `vmVlan` อื่น ๆ ใช้ `dot1qPvid` เปลี่ยนแค่ access/native VLAN ไม่แตะ trunk
+- **Template Config อยู่ในตาราง `ConfigTemplate`** จัดการที่ ตั้งค่า → สำรองข้อมูล Config ถ้าตารางว่างจะใส่ 4 ตัวเริ่มต้นกลับให้
+- **หน้า VLAN เป็นลำดับชั้น ตึก → ชั้น → ห้อง → VLAN → อุปกรณ์** (ข้อเสนอแนะอาจารย์) ตึก/ชั้นใช้ตาราง `Floor` ร่วมกับหน้า AP
+  VLAN มี `room`, `purpose` (pc/server/ap/management/voice/other) และ `assignedBy`: manual = คนกำหนด (กฎไม่ทับ),
+  rule = ตรงกฎใน `VlanRule` (ช่วงเลข VLAN / subnet ขึ้นต้น / ชื่อมีคำ ต้องตรงทุกเงื่อนไขที่ใส่ ลำดับน้อยชนะ), auto = ไม่ตรงกฎ ประเภทเดาจากชื่อ (VLAN 99 = management)
+  `applyVlanRules()` (`services/vlan-placement.ts`) รันตอนบูต ตอนแก้กฎ และตอนพบ VLAN ใหม่ ยังไม่ได้ใส่แผน IP จริงของคณะ ผู้ใช้ต้องตั้งกฎเอง
 - **Alert แสดงภาษาไทยได้:** ใช้ฟิลด์ `categoryTh` / `messageTh` ผ่าน `alertText(alert, lang)`
 
 ## สิ่งที่เปลี่ยนตอนต่อ backend (รอบล่าสุด)
@@ -199,11 +290,14 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 
 - **ยังไม่มีผลจริง:** Packet Loss threshold (SNMP วัดไม่ได้), Session Timeout (ของจริงคือ `JWT_EXPIRES_IN`)
   — ทั้งสองจุดมีป้ายบอกในหน้าจอแล้วว่ายังไม่มีผล
+- **ทราฟฟิก VLAN = ผลรวมพอร์ตที่ access/PVID อยู่ใน VLAN นั้น** (ไม่มี counter ต่อ VLAN จริง) trunk นับเข้าแค่ native VLAN
+- **อุณหภูมิ `null` = อุปกรณ์ไม่มี sensor ที่อ่านได้** หน้าจอขึ้น "—" ไม่ใช่ 0°C; ในตาราง TelemetrySample เก็บเป็น 0 และกราฟข้ามค่า 0
+- **`scripts/smoke-test.sh` ใช้ `python` แปลง JSON** เครื่องที่ไม่มี Python จะ FAIL เกือบทุกข้อ ใช้ `scope-check.mjs` แทนได้สำหรับฟีเจอร์ใหม่
 - **อุปกรณ์ที่ไม่เคยติดต่อได้เลยจะไม่สร้าง Alert "Device Unreachable"** เพราะ poller ยิงเฉพาะตอน
   *เปลี่ยน* สถานะเป็น offline และอุปกรณ์ที่เพิ่งสร้างเริ่มต้นเป็น offline อยู่แล้ว
   (ตั้งใจ: ใส่ IP ผิดตอนเพิ่มอุปกรณ์ไม่ควรเด้ง Alert วิกฤต — ดูสาเหตุได้ที่ `lastError` ของอุปกรณ์
   และที่การ์ดสถานะ Collector ในหน้าตั้งค่า)
-- **ไม่ดึง Config เองได้:** ไม่ได้ล็อกอินเข้าอุปกรณ์ การสำรอง Config ต้องวาง/อัปโหลดไฟล์เข้ามา
+- **ไม่ดึง Config เองได้ (ยังไม่ทำ SSH):** ไม่ได้ล็อกอินเข้าอุปกรณ์ การสำรอง Config ต้องวาง/อัปโหลดไฟล์เข้ามา
   และ restore = ย้อนในฐานข้อมูล ยังต้องเอาไปใส่ที่อุปกรณ์เอง
 - **PoE ต่อพอร์ตเป็นการเดา:** Cisco index ตาราง PoE ด้วย `group.port` ไม่ใช่ `ifIndex`
   โค้ดเดาจากชื่อพอร์ต (`Gi1/0/7` -> `1.7`) ถ้าแมปไม่ได้จะเป็น 0 W
@@ -211,7 +305,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   (เข้าพอร์ตหนึ่ง ออกอีกพอร์ตหนึ่ง) เหมาะใช้ดูแนวโน้ม ไม่ใช่ตัวเลข WAN จริง
 - **`npm audit` ฝั่ง server ขึ้น 3 high** มาจาก `deepmerge-ts` ใน Prisma CLI (dev-only, ยังไม่มีเวอร์ชันที่แก้)
   ไม่ได้อยู่ใน path ที่เซิร์ฟเวอร์รันตอน production
-- **SQLite เขียนทีละตัว** งานขนาดคณะไหว ถ้าอุปกรณ์เยอะ (หลายร้อย) ควรย้ายไป PostgreSQL
+- **SQLite เขียนทีละตัว** เปิด WAL ตอนบูต และเขียนพอร์ตของแต่ละอุปกรณ์ใน transaction เดียว (เดิม `Promise.all` ทำให้ Socket timeout เมื่อ poll หลายตัวพร้อมกัน) งานขนาดคณะไหว ถ้าอุปกรณ์เยอะ (หลายร้อย) ควรย้ายไป PostgreSQL
 - **ภาษาไทยยังไม่ครบทุกหน้า:** ยังมีข้อความภาษาอังกฤษพิมพ์ตรงในหลายหน้า (คำอธิบายใต้หัวข้อ, ป้ายในตาราง)
 - **คู่มือนำเสนอ `docs/NetMonitor_Presentation_Guide.docx` ล้าสมัย:** ยังเขียนว่า Polling 30 วินาที, การ์ด AP บน Dashboard,
   นำเข้า Config แบบ deploy, Viewer ดู Alerts ได้

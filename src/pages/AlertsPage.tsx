@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useNetworkData, alertText } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
@@ -14,8 +14,30 @@ import {
   Send,
   User,
   History,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { IncidentAlert, AlertNote } from '../types';
+
+/** Alerts shown per page; more than this and the list gets  < 1 2 3 >  paging. */
+const PAGE_SIZE = 10;
+
+/**
+ * Page numbers to draw: every page when there are few, otherwise the first, the last
+ * and the neighbours of the current one, with gaps ('…') in between.
+ */
+const pageList = (current: number, total: number): Array<number | '…'> => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: Array<number | '…'> = [];
+  for (const p of sorted) {
+    const last = out[out.length - 1];
+    if (typeof last === 'number' && p - last > 1) out.push('…');
+    out.push(p);
+  }
+  return out;
+};
 
 export const AlertsPage: React.FC = () => {
   const { t, lang } = useLanguage();
@@ -25,6 +47,7 @@ export const AlertsPage: React.FC = () => {
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
 
   // Acknowledge Modal State
   const [activeAlertForAck, setActiveAlertForAck] = useState<IncidentAlert | null>(null);
@@ -40,12 +63,25 @@ export const AlertsPage: React.FC = () => {
     const text = alertText(a, lang);
     const matchesSearch =
       a.deviceName.toLowerCase().includes(q) ||
+      (a.subject ?? '').toLowerCase().includes(q) ||
       text.message.toLowerCase().includes(q) ||
       text.category.toLowerCase().includes(q) ||
       a.notes.some(n => n.text.toLowerCase().includes(q)) ||
       a.deviceIp.includes(search);
     return matchesSeverity && matchesStatus && matchesSearch;
   });
+
+  const pageCount = Math.max(1, Math.ceil(filteredAlerts.length / PAGE_SIZE));
+  // A new filter or search starts again from page 1
+  useEffect(() => {
+    setPage(1);
+  }, [severityFilter, statusFilter, search]);
+  // Alerts arrive and resolve live; never sit on a page that no longer exists
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+  const firstIndex = (page - 1) * PAGE_SIZE;
+  const pageAlerts = filteredAlerts.slice(firstIndex, firstIndex + PAGE_SIZE);
 
   const handleOpenAckModal = (alert: IncidentAlert) => {
     setActiveAlertForAck(alert);
@@ -164,7 +200,7 @@ export const AlertsPage: React.FC = () => {
             {t('alertsEmpty')}
           </div>
         ) : (
-          filteredAlerts.map(alert => (
+          pageAlerts.map(alert => (
             <div
               key={alert.id}
               className={`bg-white dark:bg-slate-900 rounded-xl border p-4 shadow-xs transition-all ${
@@ -191,7 +227,8 @@ export const AlertsPage: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-mono pt-1">
                     <span>
-                      {t('alertDeviceLabel')}: <strong className="text-cyan-600 dark:text-cyan-400">{alert.deviceName}</strong> ({alert.deviceIp})
+                      {t('alertDeviceLabel')}: <strong className="text-cyan-600 dark:text-cyan-400">{alert.deviceName}</strong>
+                      {alert.subject && <span className="font-mono text-slate-700 dark:text-slate-300"> · {alert.subject}</span>} ({alert.deviceIp})
                     </span>
                     <span>·</span>
                     <span className="flex items-center gap-1">
@@ -273,6 +310,54 @@ export const AlertsPage: React.FC = () => {
           ))
         )}
       </div>
+
+      {/* Paging, only once there are more than PAGE_SIZE alerts:  < 1 2 3 > */}
+      {filteredAlerts.length > PAGE_SIZE && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+          <span className="text-slate-500 dark:text-slate-400">
+            {t('pagerShowing')} {firstIndex + 1}–{Math.min(firstIndex + PAGE_SIZE, filteredAlerts.length)} {t('pagerOf')}{' '}
+            {filteredAlerts.length}
+          </span>
+          <nav className="flex items-center gap-1" aria-label={t('pagerLabel')}>
+            <button
+              onClick={() => setPage(p => Math.max(1, p - 1))}
+              disabled={page === 1}
+              aria-label={t('pagerPrev')}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            {pageList(page, pageCount).map((p, i) =>
+              p === '…' ? (
+                <span key={`gap-${i}`} className="px-1.5 text-slate-400">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  onClick={() => setPage(p)}
+                  aria-current={p === page ? 'page' : undefined}
+                  className={`min-w-[2rem] px-2 py-1.5 rounded-lg border font-semibold tabular-nums ${
+                    p === page
+                      ? 'bg-cyan-600 border-cyan-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-cyan-400'
+                  }`}
+                >
+                  {p}
+                </button>
+              )
+            )}
+            <button
+              onClick={() => setPage(p => Math.min(pageCount, p + 1))}
+              disabled={page === pageCount}
+              aria-label={t('pagerNext')}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </nav>
+        </div>
+      )}
 
       {/* Acknowledge Modal with Mandatory Note Input */}
       {activeAlertForAck && (

@@ -21,6 +21,8 @@ import {
   HOST_RESOURCES,
   Q_BRIDGE,
   POE,
+  LLDP,
+  CDP,
   CISCO,
   ARUBA,
   FORTINET,
@@ -58,6 +60,20 @@ export interface PolledInterface {
   mac: string;
 }
 
+/** One LLDP/CDP neighbour: what is plugged into one of our ports. */
+export interface PolledNeighbor {
+  ifIndex: number;
+  /** Our interface name, e.g. Gi1/0/48 */
+  localPort: string;
+  /** The neighbour's sysName / CDP device id, domain suffix stripped */
+  remoteName: string;
+  /** The neighbour's interface, e.g. Gi1/0/1 */
+  remotePort: string;
+  /** Management IPv4 the neighbour advertised, when it advertised one */
+  remoteIp: string | null;
+  protocol: 'lldp' | 'cdp';
+}
+
 export interface PolledVlan {
   id: number;
   name: string;
@@ -81,9 +97,11 @@ export interface PollSuccess {
   mac: string;
   cpu: number;
   ram: number;
-  temp: number;
+  /** null when no sensor answered (see `missing`) */
+  temp: number | null;
   interfaces: PolledInterface[];
   vlans: PolledVlan[];
+  neighbors: PolledNeighbor[];
   /** OIDs the agent did not answer. Surfaced so the UI can explain a 0% CPU reading. */
   missing: string[];
 }
@@ -489,6 +507,117 @@ const readForwardingTable = async (session: SnmpSession): Promise<Map<number, st
   return result;
 };
 
+// ---------------------------------------------------------------- LLDP / CDP neighbours
+
+/** "core-sw-01.fitm.local" -> "core-sw-01": devices are named without the domain here. */
+const shortHostName = (name: string): string => name.trim().split('.')[0] ?? name.trim();
+
+/** Printable OctetString, or '' when the value is binary (a MAC-format port id, say). */
+const printable = (value: SnmpValue | undefined): string => {
+  const text = asString(value);
+  return /^[ -~]+$/.test(text) ? text : '';
+};
+
+/** IPv4 from a 4-byte OctetString (CDP address, LLDP chassis id). */
+const ipv4From = (value: SnmpValue | undefined): string | null => {
+  if (!Buffer.isBuffer(value) || value.length !== 4) return null;
+  return [...value].join('.');
+};
+
+/**
+ * Who is on the other end of each port. LLDP first (every vendor), CDP as the fallback
+ * on Cisco gear where LLDP is often switched off. Empty when the agent has neither.
+ */
+const readNeighbors = async (
+  session: SnmpSession,
+  interfaces: PolledInterface[],
+  missing: string[]
+): Promise<PolledNeighbor[]> => {
+  const byIfIndex = new Map(interfaces.map(i => [i.ifIndex, i]));
+  const byName = new Map(interfaces.map(i => [i.name.toLowerCase(), i]));
+  const result: PolledNeighbor[] = [];
+
+  const [remNames, remPortIds, remPortDescs, remPortSubtypes] = await Promise.all([
+    session.tryWalk(LLDP.lldpRemSysName),
+    session.tryWalk(LLDP.lldpRemPortId),
+    session.tryWalk(LLDP.lldpRemPortDesc),
+    session.tryWalk(LLDP.lldpRemPortIdSubtype),
+  ]);
+
+  if (remNames.size > 0 || remPortIds.size > 0) {
+    const [locPortIds, locPortDescs, manAddrs] = await Promise.all([
+      session.tryWalk(LLDP.lldpLocPortId),
+      session.tryWalk(LLDP.lldpLocPortDesc),
+      session.tryWalk(LLDP.lldpRemManAddrIfSubtype),
+    ]);
+
+    // localPortNum.remIndex -> first IPv4 management address
+    const ipByRemote = new Map<string, string>();
+    for (const key of manAddrs.keys()) {
+      const parts = key.split('.').map(Number);
+      // timeMark.localPortNum.remIndex.subtype(1=ipv4).len(4).a.b.c.d
+      if (parts.length >= 9 && parts[3] === 1 && parts[4] === 4) {
+        const remoteKey = `${parts[1]}.${parts[2]}`;
+        if (!ipByRemote.has(remoteKey)) ipByRemote.set(remoteKey, parts.slice(5, 9).join('.'));
+      }
+    }
+
+    /** lldpLocPortNum is usually the ifIndex, but not on every vendor: match the name first. */
+    const localInterface = (portNum: number): PolledInterface | undefined => {
+      for (const table of [locPortIds, locPortDescs]) {
+        const name = printable(table.get(String(portNum))).toLowerCase();
+        if (name && byName.has(name)) return byName.get(name);
+      }
+      return byIfIndex.get(portNum);
+    };
+
+    const keys = new Set([...remNames.keys(), ...remPortIds.keys()]);
+    for (const key of keys) {
+      const [, localPortNum, remIndex] = key.split('.').map(Number);
+      const local = localInterface(localPortNum);
+      if (!local) continue;
+      // Subtypes 3 (MAC) and 4 (network address) are not human-readable port names
+      const subtype = asInt(remPortSubtypes.get(key), 0);
+      const portId = subtype === 3 || subtype === 4 ? '' : printable(remPortIds.get(key));
+      const remotePort = portId || printable(remPortDescs.get(key));
+      const remoteName = shortHostName(printable(remNames.get(key)));
+      if (!remoteName && !remotePort) continue;
+      result.push({
+        ifIndex: local.ifIndex,
+        localPort: local.name,
+        remoteName,
+        remotePort,
+        remoteIp: ipByRemote.get(`${localPortNum}.${remIndex}`) ?? null,
+        protocol: 'lldp',
+      });
+    }
+  }
+
+  if (result.length === 0) {
+    const [deviceIds, devicePorts, addresses] = await Promise.all([
+      session.tryWalk(CDP.cdpCacheDeviceId),
+      session.tryWalk(CDP.cdpCacheDevicePort),
+      session.tryWalk(CDP.cdpCacheAddress),
+    ]);
+    for (const [key, idValue] of deviceIds) {
+      const ifIndex = Number(key.split('.')[0]);
+      const local = byIfIndex.get(ifIndex);
+      if (!local) continue;
+      result.push({
+        ifIndex,
+        localPort: local.name,
+        remoteName: shortHostName(printable(idValue)),
+        remotePort: printable(devicePorts.get(key)),
+        remoteIp: ipv4From(addresses.get(key)),
+        protocol: 'cdp',
+      });
+    }
+  }
+
+  if (result.length === 0) missing.push('neighbors');
+  return result;
+};
+
 // ---------------------------------------------------------------- VLANs
 
 const readVlans = async (session: SnmpSession, vendor: Vendor): Promise<PolledVlan[]> => {
@@ -565,6 +694,7 @@ export const pollDevice = async (target: SnmpTarget, options: { withPorts?: bool
 
       const interfaces = options.withPorts === false ? [] : await readInterfaces(session, vendor);
       const vlans = options.withPorts === false ? [] : await readVlans(session, vendor);
+      const neighbors = options.withPorts === false ? [] : await readNeighbors(session, interfaces, missing);
 
       // Device MAC: the first physical interface that reports one
       const mac = interfaces.find(i => i.isPhysical && i.mac)?.mac ?? '';
@@ -586,9 +716,10 @@ export const pollDevice = async (target: SnmpTarget, options: { withPorts?: bool
         mac,
         cpu,
         ram,
-        temp,
+        temp: missing.includes('temp') ? null : temp,
         interfaces,
         vlans,
+        neighbors,
         missing,
       } satisfies PollSuccess;
     });

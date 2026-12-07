@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { Activity, Lock, Mail, AlertCircle, Sun, Moon, ArrowRight, Loader2 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, sessionEndReason } = useAuth();
   const { lang, setLang, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -82,6 +82,16 @@ export const LoginPage: React.FC = () => {
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">{t('loginTitle')}</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">{t('loginSubtitle')}</p>
           </div>
+
+          {/* The server ended the previous session (ทก. 2.3.6.2.3): say why, until the next sign-in */}
+          {sessionEndReason && !error && (
+            <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                {sessionEndReason === 'account_deleted' ? t('sessionEndedAccountDeleted') : t('sessionEndedAccountSuspended')}
+              </span>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">

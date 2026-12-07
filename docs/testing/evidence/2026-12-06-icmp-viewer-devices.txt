@@ -1,0 +1,110 @@
+screenshot -> E:/pj/netmronitorV2/docs/testing/evidence/2026-12-06-icmp-viewer-devices.png
+=== /devices ===
+NetMonitor
+NOC CORE
+icmp-blocked: 127.0.0.5
+[ออนไลน์ (Online)]
+TH
+EN
+I
+ICMP Viewer
+Viewer
+โครงสร้างพื้นฐานหลัก
+แดชบอร์ดภาพรวม
+คลังอุปกรณ์เครือข่าย
+จุดกระจายสัญญาณไร้สาย
+แผนผังเครือข่ายแบบโต้ตอบ
+ระดับสิทธิ์ ผู้สังเกตการณ์ (Viewer)
+โหมดอ่านอย่างเดียว ล็อคการแก้ไขคอนฟิกและการกดรับทราบเหตุการณ์
+คลังอุปกรณ์เครือข่ายทั้งหมด
+
+Enterprise hardware nodes inventory (Routers, Core/Dist/Edge Switches, Firewalls & Server Clusters)
+
+โหมดอ่านอย่างเดียว: ไม่สามารถแก้ไขหรือลบอุปกรณ์ได้
+ประเภทอุปกรณ์:
+ทุกประเภท
+Router
+Core Switch
+Distribution Switch
+Edge Switch
+Firewall
+Server
+สถานะ:
+ทุกสถานะ
+Online
+Warning
+Offline
+สถานที่:
+ทุกสถานที่
+-
+
+กดที่อุปกรณ์เพื่อดูรายละเอียดและจัดการ
+
+ชื่ออุปกรณ์	IP ADDRESS	ประเภท	รุ่น / แบรนด์	สถานที่ติดตั้ง / ตู้แร็ค	สถานะ	ระยะเวลาทำงาน
+
+icmp-blocked
+	127.0.0.5	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์SNMP ได้ แต่ Ping ไม่ตอบ (อาจถูกไฟร์วอลล์บล็อก)	148d 00h 02m
+
+icmp-dead
+	192.0.2.10	Core Switch	
+Unknown
+	
+-
+-
+	
+ออฟไลน์ไม่ตอบทั้ง Ping และ SNMP	-
+
+icmp-ok
+	127.0.0.1	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 03m
+
+icmp-silent
+	127.0.0.3	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 01m
+
+icmp-new-a
+	127.0.0.6	Edge Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 03m
+
+icmp-new-b
+	127.0.0.7	Edge Switch	
+Unknown
+	
+-
+-
+	
+ออฟไลน์	-
+0
+
+=== <select> options on this page ===
+[ทุกประเภท] <- ทุกประเภท | Router | Core Switch | Distribution Switch | Edge Switch | Firewall | Server
+[ทุกสถานะ] <- ทุกสถานะ | Online | Warning | Offline
+[ทุกสถานที่] <- ทุกสถานที่ | -
+
+=== buttons ===
+TH / EN / I ICMP Viewer Viewer
