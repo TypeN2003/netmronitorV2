@@ -131,14 +131,21 @@ export const Header: React.FC = () => {
                 ]
               </span>
             </div>
-            <span className="text-slate-300 dark:text-slate-700">·</span>
-            {/* SNMP round-trip, which is what stands in for an ICMP ping here */}
-            <div className="flex items-center gap-1 font-mono">
-              <span>{t('snmpRtt')}:</span>
-              <span className="text-cyan-600 dark:text-cyan-400 font-medium">
-                {gatewayDevice.status === 'offline' ? '—' : `${gatewayDevice.pingMs} ms`}
-              </span>
-            </div>
+            {/* Real ICMP round trip (ทก. 2.4.2.2). Withheld for a Viewer, so the segment is hidden */}
+            {gatewayDevice.pingMs !== undefined && (
+              <>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <div className="flex items-center gap-1 font-mono">
+                  <span>{t('icmpLatency')}:</span>
+                  <span
+                    className="text-cyan-600 dark:text-cyan-400 font-medium"
+                    title={gatewayDevice.icmpAlive === false ? t('noPingReply') : undefined}
+                  >
+                    {gatewayDevice.icmpAlive === false || gatewayDevice.pingMs <= 0 ? '—' : `${gatewayDevice.pingMs} ms`}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -270,7 +277,10 @@ export const Header: React.FC = () => {
                   activeAlerts.map(alert => (
                     <div key={alert.id} className="p-3 hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">{alert.deviceName}</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {alert.deviceName}
+                          {alert.subject && <span className="font-mono font-normal text-slate-500"> {alert.subject}</span>}
+                        </span>
                         <span className="text-[10px] text-slate-400 font-mono">{alert.timestamp.slice(11)}</span>
                       </div>
                       <p className="text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">{alertText(alert, lang).message}</p>

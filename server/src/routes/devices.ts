@@ -12,13 +12,14 @@ import {
 } from '../middleware/auth.js';
 import { sha256, uid } from '../utils/id.js';
 import { nowTimestamp } from '../utils/time.js';
-import { serializeDevice } from '../services/serialize.js';
+import { serializeDevice, serializeDeviceForRole, serializeDeviceStatus } from '../services/serialize.js';
 import { writeLog } from '../services/logs.js';
 import { events } from '../services/events.js';
 import { getSettings } from '../services/settings.js';
-import { runPollCycle } from '../services/poller.js';
+import { runPollCycle, summaryForRole } from '../services/poller.js';
 import { pollDevice } from '../snmp/collector.js';
 import { targetFromDevice } from '../snmp/target.js';
+import { LINK_SPEED_LABEL, firstLineY, layoutTiers } from '../services/topology.js';
 import { env } from '../env.js';
 
 export const devicesRouter = Router();
@@ -33,7 +34,10 @@ const DEVICE_TYPES = [
   'Server',
 ] as const;
 
-/** Where a new device of each type lands on the topology map. Mirrors TOPOLOGY_PLACEMENT. */
+/**
+ * Where a new device of each type lands on the topology map. Mirrors TOPOLOGY_PLACEMENT.
+ * Tier 5 is the Access layer of ทก. 2.3.4.1 (ISP/Firewall -> Core -> Distribution -> Access).
+ */
 const TOPOLOGY_PLACEMENT: Record<string, { type: string; tier: number }> = {
   Router: { type: 'router', tier: 1 },
   Firewall: { type: 'firewall', tier: 2 },
@@ -43,16 +47,9 @@ const TOPOLOGY_PLACEMENT: Record<string, { type: string; tier: number }> = {
   Server: { type: 'server', tier: 4 },
 };
 
-const LINK_SPEED_LABEL: Record<string, string> = {
-  fiber_10g: '10 Gbps SFP+',
-  copper_1g: '1 Gbps Cat6',
-  fiber_40g: '40 Gbps QSFP+',
-  trunk: 'VLAN 802.1Q Trunk',
-};
+export const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-
-const snmpSchema = z.object({
+export const snmpSchema = z.object({
   snmpVersion: z.enum(['2c', '3']).optional(),
   snmpPort: z.number().int().min(1).max(65535).optional(),
   snmpCommunity: z.string().max(200).optional(),
@@ -82,7 +79,7 @@ const deviceBaseSchema = snmpSchema.extend({
 });
 
 /** SNMPv3 without a username cannot authenticate, so reject it before it reaches the poller. */
-const assertSnmpUsable = (input: z.infer<typeof snmpSchema>, current?: { snmpV3User?: string | null }): void => {
+export const assertSnmpUsable = (input: z.infer<typeof snmpSchema>, current?: { snmpV3User?: string | null }): void => {
   if (input.snmpVersion !== '3') return;
   const user = input.snmpV3User ?? current?.snmpV3User ?? '';
   if (!user.trim()) {
@@ -92,20 +89,40 @@ const assertSnmpUsable = (input: z.infer<typeof snmpSchema>, current?: { snmpV3U
 
 // ---------------------------------------------------------------- read
 
+// Viewers get the status-only summary (ทก. 2.3.6.2.3); see serializeDeviceSummary
 devicesRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const devices = await prisma.device.findMany({ orderBy: [{ type: 'asc' }, { name: 'asc' }] });
-    res.json(devices.map(serializeDevice));
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const [devices, settings] = await Promise.all([
+      prisma.device.findMany({ orderBy: [{ type: 'asc' }, { name: 'asc' }] }),
+      getSettings(),
+    ]);
+    res.json(devices.map(device => serializeDeviceForRole(device, req.user!.role, settings)));
+  })
+);
+
+/**
+ * GET /api/devices/:id/status
+ *
+ * ICMP + SNMP outcome of the last poll cycle (ทก. 2.3.5.1.1, 2.4.2.1-2). Reads the
+ * database only and never triggers a poll, so any signed-in role may call it.
+ * Declared before '/:id' so Express does not treat 'status' as part of the id route.
+ */
+devicesRouter.get(
+  '/:id/status',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const device = await prisma.device.findUnique({ where: { id: req.params.id } });
+    if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
+    res.json(serializeDeviceStatus(device, req.user!.role));
   })
 );
 
 devicesRouter.get(
   '/:id',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const device = await prisma.device.findUnique({ where: { id: req.params.id } });
     if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
-    res.json(serializeDevice(device));
+    res.json(serializeDeviceForRole(device, req.user!.role, await getSettings()));
   })
 );
 
@@ -280,10 +297,9 @@ devicesRouter.post(
         ? nodes.find(n => n.id === input.topology?.parentNodeId) ?? null
         : null;
 
-      // One row below the parent, sliding right until it stops overlapping a neighbour
-      const y = parent ? parent.y + 150 : Math.max(0, ...nodes.map(n => n.y), 0) + 150;
-      let x = parent ? parent.x : 620;
-      while (nodes.some(n => Math.abs(n.y - y) < 80 && Math.abs(n.x - x) < 180)) x += 200;
+      // Lands in its layer's row (ทก. 2.3.4.1); layoutTiers() below centres the row
+      const y = await firstLineY(placement.tier);
+      const x = parent ? parent.x : 587;
 
       const node = await prisma.topologyNode.create({
         data: {
@@ -314,6 +330,10 @@ devicesRouter.post(
           },
         });
       }
+
+      // Re-centre this layer's row and every row below it, so children follow their parent.
+      // Layers above the new device stay where they are.
+      await layoutTiers([1, 2, 3, 4, 5].filter(tier => tier >= placement.tier));
     }
 
     await writeLog({
@@ -399,12 +419,18 @@ devicesRouter.patch(
 
 devicesRouter.post(
   '/:id/poll',
-  asyncHandler(async (req, res) => {
+  // Triggers SNMP + ICMP traffic to a device: an operator action, not a Viewer one
+  requireOperator,
+  asyncHandler(async (req: AuthedRequest, res) => {
     const device = await prisma.device.findUnique({ where: { id: req.params.id } });
     if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
+    const role = req.user!.role;
     const summary = await runPollCycle([device.id]);
     const fresh = await prisma.device.findUnique({ where: { id: device.id } });
-    res.json({ summary, device: fresh ? serializeDevice(fresh) : null });
+    res.json({
+      summary: summaryForRole(summary, role),
+      device: fresh ? serializeDeviceForRole(fresh, role, await getSettings()) : null,
+    });
   })
 );
 

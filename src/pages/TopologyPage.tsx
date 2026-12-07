@@ -31,6 +31,64 @@ import {
 } from 'lucide-react';
 import { TopologyNode, TopologyLink } from '../types';
 
+/** "TenGigabitEthernet1/0/1" -> "Te1/0/1", the way Cisco prints it in show commands. */
+const shortIfName = (name: string): string =>
+  name
+    .replace(/^HundredGig(abit)?E(thernet)?/i, 'Hu')
+    .replace(/^FortyGig(abit)?E(thernet)?/i, 'Fo')
+    .replace(/^TwentyFiveGig(abit)?E(thernet)?/i, 'Twe')
+    .replace(/^TenGig(abit)?E(thernet)?/i, 'Te')
+    .replace(/^GigabitEthernet/i, 'Gi')
+    .replace(/^FastEthernet/i, 'Fa')
+    .replace(/^Ethernet/i, 'Eth');
+
+/**
+ * Layer bands drawn behind the nodes (ทก. 2.3.4.1). Distribution and Access start
+ * taller because that is where most devices go; a band gains a line for every
+ * PER_LINE devices and pushes the bands below it down.
+ *
+ * KEEP IN SYNC with tierBands() in server/src/services/topology.ts, which places the
+ * nodes using the same numbers.
+ */
+const TIER_LABEL_KEY: Record<number, string> = {
+  1: 'layerIsp',
+  2: 'layerFirewall',
+  3: 'layerCore',
+  4: 'layerDistribution',
+  5: 'layerAccess',
+};
+const TIER_DEFAULT_LINES: Record<number, number> = { 1: 1, 2: 1, 3: 1, 4: 2, 5: 3 };
+const LINE_HEIGHT = 150;
+const PER_LINE = 6;
+const BANDS_TOP = 10;
+
+const tierBands = (nodes: TopologyNode[]) => {
+  const counts: Record<number, number> = {};
+  for (const n of nodes) counts[n.tier] = (counts[n.tier] ?? 0) + 1;
+  let top = BANDS_TOP;
+  return [1, 2, 3, 4, 5].map(tier => {
+    const lines = Math.max(TIER_DEFAULT_LINES[tier], Math.ceil((counts[tier] ?? 0) / PER_LINE));
+    const band = { tier, top, height: lines * LINE_HEIGHT, labelKey: TIER_LABEL_KEY[tier] };
+    top += band.height;
+    return band;
+  });
+};
+
+/**
+ * Layer of each node type, top to bottom (ทก. 2.3.4.1):
+ * ISP/Router -> Firewall -> Core -> Distribution -> Access.
+ */
+const TIER_BY_TYPE: Record<TopologyNode['type'], TopologyNode['tier']> = {
+  wan: 1,
+  router: 1,
+  firewall: 2,
+  core_switch: 3,
+  dist_switch: 4,
+  server: 4,
+  edge_ap: 5,
+  host_group: 5,
+};
+
 export const TopologyPage: React.FC = () => {
   const { t } = useLanguage();
   const {
@@ -43,9 +101,10 @@ export const TopologyPage: React.FC = () => {
     deleteTopologyNode,
     toggleSubtreeCollapse,
     connectTopologyLink,
-    updateTopologyLinkType,
+    updateTopologyLink,
     deleteTopologyLink,
     saveTopologyLayout,
+    autoLayoutTopology,
   } = useNetworkData();
   const { isAdmin, isEngineer, isViewer } = useAuth();
   const navigate = useNavigate();
@@ -75,12 +134,19 @@ export const TopologyPage: React.FC = () => {
   const CANVAS_MARGIN = 240;
   const canvasSize = {
     width: Math.max(1350, ...topologyNodes.map(n => n.x + 176 + CANVAS_MARGIN)),
-    height: Math.max(920, ...topologyNodes.map(n => n.y + 160 + CANVAS_MARGIN)),
+    // Tall enough for every layer band, even the empty ones at the bottom
+    height: Math.max(
+      920,
+      ...topologyNodes.map(n => n.y + 160 + CANVAS_MARGIN),
+      ...tierBands(topologyNodes).map(b => b.top + b.height + 40)
+    ),
   };
 
   // Cable linking: drag from a node's handle onto another node, or click the handle then click a node.
   // 'press' = mouse still held after grabbing the handle, 'click' = released, waiting for a target click.
   const [linkType, setLinkType] = useState<TopologyLink['linkType']>('fiber_10g');
+  // Port names typed into the selected-cable popover (ทก. 2.3.4.3)
+  const [portDraft, setPortDraft] = useState<{ linkId: string; sourcePort: string; targetPort: string } | null>(null);
   const [linkDraft, setLinkDraft] = useState<{ sourceId: string; x: number; y: number; phase: 'press' | 'click' } | null>(null);
   const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
@@ -326,7 +392,8 @@ export const TopologyPage: React.FC = () => {
       case 'dist_switch':
         return <Layers className="w-5 h-5 text-purple-600 dark:text-purple-400" />;
       case 'edge_ap':
-        return <Wifi className="w-5 h-5 text-amber-600 dark:text-amber-400" />;
+        // Access layer switch
+        return <Network className="w-5 h-5 text-amber-600 dark:text-amber-400" />;
       case 'host_group':
         return <Users className="w-5 h-5 text-slate-500 dark:text-slate-300" />;
       case 'server':
@@ -438,6 +505,17 @@ export const TopologyPage: React.FC = () => {
               {editMode && (
                 <>
                   <button
+                    onClick={async () => {
+                      const result = await autoLayoutTopology();
+                      showLinkNotice(result.success, result.success ? t('layoutArranged') : result.error ?? t('layoutArranged'));
+                    }}
+                    title={t('arrangeByLayerHint')}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500 font-semibold transition-all"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>{t('arrangeByLayer')}</span>
+                  </button>
+                  <button
                     onClick={() => setShowAddModal(true)}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold transition-all"
                   >
@@ -537,6 +615,21 @@ export const TopologyPage: React.FC = () => {
           className="absolute top-0 left-0"
           onMouseDown={() => setSelectedLinkId(null)}
         >
+          {/* Layer bands: ISP/Router -> Firewall -> Core -> Distribution -> Access (ทก. 2.3.4.1) */}
+          {tierBands(topologyNodes).map((row, i) => (
+            <div
+              key={row.tier}
+              style={{ top: `${row.top}px`, height: `${row.height}px` }}
+              className={`absolute left-0 right-0 pointer-events-none border-t border-dashed border-slate-200 dark:border-slate-800 ${
+                i % 2 === 0 ? 'bg-slate-100/40 dark:bg-slate-900/30' : ''
+              }`}
+            >
+              <span className="absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-600">
+                {row.tier}. {t(row.labelKey)}
+              </span>
+            </div>
+          ))}
+
           {/* Render SVG Topology Links */}
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-0">
             {topologyLinks.map(link => {
@@ -549,6 +642,13 @@ export const TopologyPage: React.FC = () => {
               const a = nodeCenter(sourceNode);
               const b = nodeCenter(targetNode);
               const baseWidth = link.linkType === 'fiber_40g' ? 3 : 2;
+              // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48"
+              const along = (from: { x: number; y: number }, to: { x: number; y: number }, f: number) => ({
+                x: from.x + (to.x - from.x) * f,
+                y: from.y + (to.y - from.y) * f,
+              });
+              const sourceLabel = along(a, b, 0.24);
+              const targetLabel = along(a, b, 0.76);
 
               return (
                 <g key={link.id}>
@@ -589,6 +689,30 @@ export const TopologyPage: React.FC = () => {
                   >
                     {link.speed}
                   </text>
+                  {link.sourcePort && (
+                    <text
+                      x={sourceLabel.x + 6}
+                      y={sourceLabel.y}
+                      className="fill-cyan-700 dark:fill-cyan-300"
+                      fontSize="9"
+                      fontWeight="600"
+                      fontFamily="monospace"
+                    >
+                      {shortIfName(link.sourcePort)}
+                    </text>
+                  )}
+                  {link.targetPort && (
+                    <text
+                      x={targetLabel.x + 6}
+                      y={targetLabel.y}
+                      className="fill-cyan-700 dark:fill-cyan-300"
+                      fontSize="9"
+                      fontWeight="600"
+                      fontFamily="monospace"
+                    >
+                      {shortIfName(link.targetPort)}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -627,16 +751,59 @@ export const TopologyPage: React.FC = () => {
               if (!link || !s || !d) return null;
               const a = nodeCenter(s);
               const b = nodeCenter(d);
+              const draft =
+                portDraft?.linkId === link.id
+                  ? portDraft
+                  : { linkId: link.id, sourcePort: link.sourcePort ?? '', targetPort: link.targetPort ?? '' };
+              const portsChanged =
+                draft.sourcePort.trim() !== (link.sourcePort ?? '') || draft.targetPort.trim() !== (link.targetPort ?? '');
+              const savePorts = async () => {
+                const result = await updateTopologyLink(link.id, {
+                  sourcePort: draft.sourcePort.trim(),
+                  targetPort: draft.targetPort.trim(),
+                });
+                showLinkNotice(result.success, result.success ? t('linkPortsSaved') : result.error ?? t('linkPortsSaved'));
+                if (result.success) setPortDraft(null);
+              };
               return (
                 <div
                   onMouseDown={e => e.stopPropagation()}
                   style={{ left: `${(a.x + b.x) / 2}px`, top: `${(a.y + b.y) / 2 + 10}px` }}
-                  className="absolute -translate-x-1/2 z-30 flex items-center gap-0.5 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px]"
+                  className="absolute -translate-x-1/2 z-30 flex flex-col gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px]"
                 >
+                  {/* Interface at each end of the cable */}
+                  <div className="flex items-center gap-1 px-1 pt-0.5">
+                    <input
+                      value={draft.sourcePort}
+                      onChange={e => setPortDraft({ ...draft, sourcePort: e.target.value })}
+                      placeholder={`${s.label} ${t('linkPortPlaceholder')}`}
+                      title={s.label}
+                      className="w-32 px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] text-slate-800 dark:text-slate-200"
+                    />
+                    <span className="text-slate-400">↔</span>
+                    <input
+                      value={draft.targetPort}
+                      onChange={e => setPortDraft({ ...draft, targetPort: e.target.value })}
+                      placeholder={`${d.label} ${t('linkPortPlaceholder')}`}
+                      title={d.label}
+                      className="w-32 px-1.5 py-1 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] text-slate-800 dark:text-slate-200"
+                    />
+                    <button
+                      onClick={savePorts}
+                      disabled={!portsChanged}
+                      className="px-2 py-1 rounded-md bg-cyan-600 text-white font-semibold disabled:opacity-40"
+                    >
+                      {t('save')}
+                    </button>
+                  </div>
+                  {link.discovered && (
+                    <span className="px-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">{t('linkPortsDiscovered')}</span>
+                  )}
+                  <div className="flex items-center gap-0.5">
                   {cableTypes.map(c => (
                     <button
                       key={c.value}
-                      onClick={() => updateTopologyLinkType(link.id, c.value)}
+                      onClick={() => updateTopologyLink(link.id, { linkType: c.value })}
                       className={`flex items-center gap-1 px-2 py-1 rounded-md font-semibold whitespace-nowrap ${
                         link.linkType === c.value
                           ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
@@ -657,6 +824,7 @@ export const TopologyPage: React.FC = () => {
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
+                  </div>
                 </div>
               );
             })()}
@@ -863,7 +1031,10 @@ export const TopologyPage: React.FC = () => {
                   <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Device Type</label>
                   <select
                     value={newNode.type}
-                    onChange={e => setNewNode({ ...newNode, type: e.target.value as TopologyNode['type'] })}
+                    onChange={e => {
+                      const type = e.target.value as TopologyNode['type'];
+                      setNewNode({ ...newNode, type, tier: TIER_BY_TYPE[type] });
+                    }}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white focus:outline-none"
                   >
                     <option value="wan">WAN / Internet</option>
@@ -871,7 +1042,7 @@ export const TopologyPage: React.FC = () => {
                     <option value="firewall">Firewall</option>
                     <option value="core_switch">Core Switch</option>
                     <option value="dist_switch">Distribution Switch</option>
-                    <option value="edge_ap">Edge Switch / AP</option>
+                    <option value="edge_ap">Access Switch</option>
                     <option value="server">Server</option>
                     <option value="host_group">Host Group</option>
                   </select>

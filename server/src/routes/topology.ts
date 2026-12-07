@@ -10,6 +10,7 @@ import {
 } from '../middleware/auth.js';
 import { uid } from '../utils/id.js';
 import { serializeTopologyLink, serializeTopologyNode } from '../services/serialize.js';
+import { LINK_SPEED_LABEL, LINK_TYPES, layoutTiers } from '../services/topology.js';
 
 export const topologyRouter = Router();
 
@@ -28,14 +29,8 @@ const NODE_TYPES = [
   'server',
 ] as const;
 
-const LINK_TYPES = ['fiber_10g', 'copper_1g', 'fiber_40g', 'trunk'] as const;
-
-const LINK_SPEED_LABEL: Record<string, string> = {
-  fiber_10g: '10 Gbps SFP+',
-  copper_1g: '1 Gbps Cat6',
-  fiber_40g: '40 Gbps QSFP+',
-  trunk: 'VLAN 802.1Q Trunk',
-};
+/** Interface name at one end of a link, e.g. Gi1/0/48. Blank clears it. */
+const portName = z.string().trim().max(60).optional();
 
 topologyRouter.get(
   '/',
@@ -144,6 +139,22 @@ topologyRouter.put(
   })
 );
 
+/**
+ * POST /api/topology/auto-layout
+ *
+ * Puts every node into its layer row (ISP/Router -> Firewall -> Core -> Distribution ->
+ * Access), centred, children under their parent. The "Arrange by layer" button.
+ */
+topologyRouter.post(
+  '/auto-layout',
+  canEdit,
+  asyncHandler(async (_req, res) => {
+    await layoutTiers();
+    const nodes = await prisma.topologyNode.findMany({ orderBy: [{ tier: 'asc' }, { x: 'asc' }] });
+    res.json({ nodes: nodes.map(serializeTopologyNode) });
+  })
+);
+
 topologyRouter.delete(
   '/nodes/:id',
   canEdit,
@@ -168,6 +179,8 @@ topologyRouter.post(
       source: z.string().min(1),
       target: z.string().min(1),
       linkType: z.enum(LINK_TYPES),
+      sourcePort: portName,
+      targetPort: portName,
     });
     const input = schema.parse(req.body);
 
@@ -199,6 +212,8 @@ topologyRouter.post(
         linkType: input.linkType,
         speed: LINK_SPEED_LABEL[input.linkType],
         status: 'up',
+        sourcePort: input.sourcePort || null,
+        targetPort: input.targetPort || null,
       },
     });
     res.status(201).json(serializeTopologyLink(link));
@@ -209,13 +224,21 @@ topologyRouter.patch(
   '/links/:id',
   canEdit,
   asyncHandler(async (req, res) => {
-    const { linkType } = z.object({ linkType: z.enum(LINK_TYPES) }).parse(req.body);
+    const input = z
+      .object({ linkType: z.enum(LINK_TYPES).optional(), sourcePort: portName, targetPort: portName })
+      .parse(req.body);
     const existing = await prisma.topologyLink.findUnique({ where: { id: req.params.id } });
     if (!existing) throw new HttpError(404, 'Link not found', 'NOT_FOUND');
 
     const link = await prisma.topologyLink.update({
       where: { id: existing.id },
-      data: { linkType, speed: LINK_SPEED_LABEL[linkType] },
+      data: {
+        ...(input.linkType ? { linkType: input.linkType, speed: LINK_SPEED_LABEL[input.linkType] } : {}),
+        ...(input.sourcePort !== undefined ? { sourcePort: input.sourcePort || null } : {}),
+        ...(input.targetPort !== undefined ? { targetPort: input.targetPort || null } : {}),
+        // Once a human edits the ports, the poller stops overwriting them
+        ...(input.sourcePort !== undefined || input.targetPort !== undefined ? { discovered: false } : {}),
+      },
     });
     res.json(serializeTopologyLink(link));
   })

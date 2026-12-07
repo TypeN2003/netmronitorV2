@@ -4,3 +4,7 @@ dist/
 .env*
 !.env.example
 .DS_Store
+
+# Agent Office activity log (tools/agent-office)
+.claude/activity.jsonl
+.claude/activity.jsonl.1

@@ -32,28 +32,69 @@ export type DeviceType =
   | 'Firewall' 
   | 'Server';
 
+/**
+ * Why a device has its status, from the ICMP ping + SNMP poll of the last cycle
+ * (ทก. 2.4.2.1-2). Mirrors DeviceStatusReason in server/src/services/serialize.ts.
+ *
+ *   ok           ping and SNMP answered, under every threshold      -> online
+ *   thresholds   SNMP answered, CPU or RAM over its threshold       -> warning
+ *   icmp_timeout neither ping nor SNMP answered                     -> offline
+ *   snmp_silent  ping answers, SNMP does not (agent / ACL / community) -> warning
+ *   icmp_blocked SNMP answers, ping does not (firewall drops echo)  -> online
+ */
+export type DeviceStatusReason = 'ok' | 'thresholds' | 'icmp_timeout' | 'snmp_silent' | 'icmp_blocked';
+
+/**
+ * A device as the API returns it.
+ *
+ * Fields marked "Admin / Engineer" are absent for a Viewer, who only gets the status
+ * summary (ทก. 2.3.6.2.3) and `restricted: true`. Absent means withheld, not zero:
+ * render "—" or hide the widget, never fall back to 0.
+ */
 export interface NetworkDevice {
   id: string;
   name: string;
   ip: string;
-  mac: string;
+  /** Admin / Engineer */
+  mac?: string;
   type: DeviceType;
   vendor: string;
   model: string;
   location: string;
   rack: string;
   status: 'online' | 'warning' | 'offline';
+  /** Absent only on a device polled before the ICMP probe existed. */
+  statusReason?: DeviceStatusReason;
+  /** True on the Viewer summary: the deep fields below were withheld. */
+  restricted?: true;
+  /**
+   * Viewer summary only: whether CPU / RAM is over its threshold, so the Dashboard can
+   * split Warning into CPU / Memory (ทก. 2.3.2.1) without the percentages.
+   * Absent when SNMP did not answer last cycle. Admin / Engineer compare cpu / ram instead.
+   */
+  overThreshold?: { cpu: boolean; ram: boolean };
   uptime: string;
-  cpu: number;
-  ram: number;
-  temp: number;
-  portsTotal: number;
-  portsUp: number;
-  pingMs: number;
+  /** Admin / Engineer. 0 while statusReason is icmp_timeout / snmp_silent (nothing was read). */
+  cpu?: number;
+  /** Admin / Engineer. 0 while statusReason is icmp_timeout / snmp_silent (nothing was read). */
+  ram?: number;
+  /** Admin / Engineer. °C, or null when the device has no temperature sensor we can read over SNMP. */
+  temp?: number | null;
+  /** Admin / Engineer */
+  portsTotal?: number;
+  /** Admin / Engineer */
+  portsUp?: number;
+  /** Admin / Engineer. ICMP echo round trip in ms; 0 when ping did not answer (see icmpAlive). */
+  pingMs?: number;
+  /** Admin / Engineer. SNMP response time of the last poll in ms; 0 when SNMP did not answer. */
+  snmpMs?: number;
+  /** Admin / Engineer. Last ICMP echo answered; absent = not pinged yet. */
+  icmpAlive?: boolean;
   trafficInMbps?: number;
   trafficOutMbps?: number;
   lastSeen: string;
-  firmware: string;
+  /** Admin / Engineer */
+  firmware?: string;
   config?: string;
   /**
    * Never sent by the API: community strings are credentials and stay on the server.
@@ -100,6 +141,11 @@ export interface PortInfo {
   connectedMac?: string;
   adminUp: boolean;
   portType: 'RJ45' | 'SFP+' | 'QSFP';
+  /** Learned over LLDP/CDP: the device and interface at the other end of the cable. */
+  neighborName?: string;
+  neighborPort?: string;
+  /** Raise Down/Recovery alerts for this port even without a neighbour or Topology link. */
+  monitored?: boolean;
 }
 
 export interface VlanInfo {
@@ -115,13 +161,41 @@ export interface VlanInfo {
   description: string;
   /** True when the collector learned this VLAN from a switch rather than a human adding it. */
   discovered?: boolean;
+  // ---- building -> floor -> room -> devices ----
+  /** A floor plan (building + floor) from the Access Points page */
+  floorId?: string;
+  room: string;
+  purpose: VlanPurpose;
+  /** manual = placed by a person (rules skip it), rule = a VlanRule matched, auto = unplaced, purpose guessed */
+  assignedBy: 'manual' | 'rule' | 'auto';
+  ruleId?: string;
+}
+
+export type VlanPurpose = 'pc' | 'server' | 'ap' | 'management' | 'voice' | 'other';
+
+/** Places VLANs from the faculty's numbering plan; every condition set must match. */
+export interface VlanRule {
+  id: string;
+  name: string;
+  sortOrder: number;
+  vlanFrom?: number;
+  vlanTo?: number;
+  subnetPrefix: string;
+  nameContains: string;
+  floorId?: string;
+  room: string;
+  /** '' = guess from the VLAN name */
+  purpose: VlanPurpose | '';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AccessPoint {
   id: string;
   name: string;
   ip: string;
-  mac: string;
+  /** Admin / Engineer only — a Viewer's copy has no mac, pingMs, lastError, cpu, ram, retryRate (ทก. 2.3.6.2.3) */
+  mac?: string;
   location: string;
   building: string;
   floor: string;
@@ -135,12 +209,49 @@ export interface AccessPoint {
   channelWidthMhz: number;
   rssiAvg: number;
   connectedClients: number;
-  cpu: number;
-  ram: number;
-  retryRate: number;
+  cpu?: number;
+  ram?: number;
+  retryRate?: number;
   status: 'online' | 'warning' | 'offline';
   model: string;
   uptime: string;
+  // ---- Floor plan placement (ทก. 2.3.5.1.2) ----
+  floorId?: string;
+  /** 0..1 of the floor plan image width / height */
+  x?: number;
+  y?: number;
+  // ---- ICMP ping behind Up/Down ----
+  pingMs?: number;
+  lastSeen?: string;
+  lastError?: string;
+  lastPolledAt?: string;
+  pollEnabled?: boolean;
+  /** true = Viewer copy with the fields above stripped by the server */
+  restricted?: boolean;
+}
+
+/** One floor plan. The image itself is fetched separately (it is large). */
+export interface FloorPlan {
+  id: string;
+  building: string;
+  name: string;
+  sortOrder: number;
+  hasImage: boolean;
+  updatedAt: string;
+}
+
+/** Starting configuration offered in the Config import dialog (ทก. 2.3.8.3). */
+export interface ConfigTemplate {
+  id: string;
+  name: string;
+  description: string;
+  deviceType: string;
+  vendor: string;
+  format: 'cisco_ios' | 'fortios' | 'json' | 'generic';
+  content: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ClientSession {
@@ -186,6 +297,11 @@ export interface TopologyLink {
   speed: string;
   linkType: 'fiber_10g' | 'copper_1g' | 'fiber_40g' | 'trunk';
   status: 'up' | 'degraded' | 'down';
+  /** Interface at each end, e.g. Gi1/0/48 -> Gi1/0/1 (ทก. 2.3.4.3) */
+  sourcePort?: string;
+  targetPort?: string;
+  /** True when the ports were learned over LLDP/CDP rather than typed in. */
+  discovered?: boolean;
 }
 
 export interface AlertNote {
@@ -203,6 +319,8 @@ export interface IncidentAlert {
   deviceIp: string;
   severity: 'critical' | 'warning' | 'info';
   category: string;
+  /** The port or VLAN inside the device this alert is about; absent = the device itself. */
+  subject?: string;
   message: string;
   categoryTh?: string;
   messageTh?: string;
@@ -246,8 +364,19 @@ export interface BackupPolicy {
 
 export interface SystemSettings {
   snmpInterval: number;
-  pingTimeoutMs: number;
-  packetLossThreshold: number;
+  // ---- Admin / Engineer only: a Viewer gets just snmpInterval + the thresholds below ----
+  pingTimeoutMs?: number;
+  packetLossThreshold?: number;
+  // ---- Alert thresholds (ทก. 2.3.11.1.3-4), read by the collector every cycle ----
+  cpuThreshold: number;
+  ramThreshold: number;
+  tempThreshold: number;
+  /** % of a port's negotiated speed */
+  portUtilThreshold: number;
+  /** Mbps per VLAN; 0 = off */
+  vlanTrafficThresholdMbps: number;
+  /** Telegram/email when an Admin account signs in (ทก. 2.3.11.2.1) */
+  notifyAdminLogin?: boolean;
   /**
    * Write-only. The API never returns the bot token (it is a credential), so this
    * is only ever set on a settings object being submitted. Send it empty to keep
@@ -256,13 +385,13 @@ export interface SystemSettings {
   telegramBotToken?: string;
   /** True when a bot token is stored on the server. */
   telegramBotTokenSet?: boolean;
-  telegramChatId: string;
+  telegramChatId?: string;
   telegramEnabled?: boolean;
   telegramNotifyRecovery?: boolean;
   telegramMinSeverity?: 'info' | 'warning' | 'critical';
   telegramCooldownMinutes?: number;
   /** Where alert emails are sent. */
-  emailNotification: string;
+  emailNotification?: string;
   emailEnabled?: boolean;
   emailNotifyRecovery?: boolean;
   emailMinSeverity?: 'info' | 'warning' | 'critical';
@@ -278,10 +407,8 @@ export interface SystemSettings {
   smtpPassword?: string;
   /** True when an App Password is stored on the server. */
   smtpPasswordSet?: boolean;
-  sessionTimeoutMinutes: number;
-  backupPolicy: BackupPolicy;
-  // Web console of the faculty's cloud-managed RUCKUS One Wi-Fi (opened from the Access Points page)
-  ruckusOneUrl?: string;
+  sessionTimeoutMinutes?: number;
+  backupPolicy?: BackupPolicy;
 }
 
 // ---------------------------------------------------------------- collector API shapes
@@ -301,7 +428,7 @@ export type SnmpProbeResult =
         location?: string;
         mac?: string;
       };
-      metrics: { cpu: number; ram: number; temp: number; uptime: string };
+      metrics: { cpu: number; ram: number; temp: number | null; uptime: string };
       sysDescr: string;
       serial?: string;
       interfaceCount: number;
@@ -331,7 +458,8 @@ export interface TelemetryStatus {
     reachable: number;
     failed: number;
     skipped: number;
-    devices: Array<{ id: string; name: string; ip: string; ok: boolean; error?: string; responseMs: number }>;
+    /** error / responseMs are left out for Viewer (device detail, ทก. 2.3.6.2.3). */
+    devices: Array<{ id: string; name: string; ip: string; ok: boolean; error?: string; responseMs?: number }>;
   } | null;
   serverTime: string;
 }
@@ -346,7 +474,8 @@ export interface ResourcePoint {
   time: string;
   cpu: number;
   ram: number;
-  temp: number;
+  /** null when no device in the bucket has a readable sensor */
+  temp: number | null;
   pingMs: number;
 }
 

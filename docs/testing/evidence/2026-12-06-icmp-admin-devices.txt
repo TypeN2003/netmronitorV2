@@ -1,0 +1,181 @@
+screenshot -> E:/pj/netmronitorV2/docs/testing/evidence/2026-12-06-icmp-admin-devices.png
+=== /devices ===
+NetMonitor
+NOC CORE
+icmp-blocked: 127.0.0.5
+[ออนไลน์ (Online)]
+·
+Ping (ICMP):
+—
+TH
+EN
+2
+N
+NetMonitor Administrator
+Admin
+โครงสร้างพื้นฐานหลัก
+แดชบอร์ดภาพรวม
+คลังอุปกรณ์เครือข่าย
+เมทริกซ์พอร์ตสวิตช์
+วิเคราะห์ทราฟฟิก VLAN
+จุดกระจายสัญญาณไร้สาย
+แผนผังเครือข่ายแบบโต้ตอบ
+แจ้งเตือนเหตุการณ์ผิดปกติ
+2
+บันทึกเหตุการณ์ (Syslog)
+สถิติการใช้งานแบนด์วิดท์
+จัดการผู้ใช้งานและสิทธิ์
+ตั้งค่าระบบ
+ระดับสิทธิ์ ผู้ดูแลระบบสูงสุด (Root Admin)
+สิทธิ์เต็มรูปแบบ: จัดการอุปกรณ์, RBAC, แผนผังโครงข่าย และตั้งค่าระบบ
+คลังอุปกรณ์เครือข่ายทั้งหมด
+
+Enterprise hardware nodes inventory (Routers, Core/Dist/Edge Switches, Firewalls & Server Clusters)
+
+สร้างอุปกรณ์จาก Config
+สำรองข้อมูล Config
+ประเภทอุปกรณ์:
+ทุกประเภท
+Router
+Core Switch
+Distribution Switch
+Edge Switch
+Firewall
+Server
+สถานะ:
+ทุกสถานะ
+Online
+Warning
+Offline
+สถานที่:
+ทุกสถานที่
+-
+
+กดที่อุปกรณ์เพื่อดูรายละเอียดและจัดการ
+
+ชื่ออุปกรณ์	IP ADDRESS	ประเภท	รุ่น / แบรนด์	สถานที่ติดตั้ง / ตู้แร็ค	สถานะ	ระยะเวลาทำงาน	การใช้ CPU / RAM	TRAFFIC เข้า / ออก	พอร์ต UP / ทั้งหมด
+
+icmp-blocked
+00:1A:2B:3C:4D:01
+	127.0.0.5	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์SNMP ได้ แต่ Ping ไม่ตอบ (อาจถูกไฟร์วอลล์บล็อก)	148d 00h 02m	
+CPU: 90%
+RAM: 63%
+อุณหภูมิ: 44°C
+	
+↓ 1.56 Gbps
+↑ 828.11 Mbps
+	18 / 28
+
+icmp-dead
+	192.0.2.10	Core Switch	
+Unknown
+	
+-
+-
+	
+ออฟไลน์ไม่ตอบทั้ง Ping และ SNMP	-	
+CPU: —
+RAM: —
+อุณหภูมิ: —
+	
+↓ —
+↑ —
+	0 / 0
+
+icmp-ok
+00:1A:2B:3C:4D:01
+	127.0.0.1	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 03m	
+CPU: 90%
+RAM: 63%
+อุณหภูมิ: 44°C
+	
+↓ 1.61 Gbps
+↑ 854.37 Mbps
+	18 / 28
+
+icmp-silent
+00:1A:2B:3C:4D:01
+	127.0.0.3	Core Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 01m	
+CPU: 90%
+RAM: 63%
+อุณหภูมิ: 44°C
+	
+↓ 1.53 Gbps
+↑ 811.67 Mbps
+	18 / 28
+
+icmp-new-a
+00:1A:2B:3C:4D:01
+	127.0.0.6	Edge Switch	
+C9200L-24T-4X-E
+Cisco Systems
+	
+-
+-
+	
+ออนไลน์	148d 00h 03m	
+CPU: 90%
+RAM: 63%
+อุณหภูมิ: 44°C
+	
+↓ 0 Mbps
+↑ 0 Mbps
+	19 / 28
+
+icmp-new-b
+	127.0.0.7	Edge Switch	
+Unknown
+	
+-
+-
+	
+ออฟไลน์	-	
+CPU: —
+RAM: —
+อุณหภูมิ: —
+	
+↓ —
+↑ —
+	14 / 18
+แจ้งเตือนใหม่: icmp-dead
+
+อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: No ICMP echo reply within 2500 ms, SNMP: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials))
+
+ดูการแจ้งเตือนทั้งหมด →
+เปิดการแจ้งเตือนบนเดสก์ท็อป
+แจ้งเตือนใหม่: icmp-dead
+
+อุปกรณ์ตอบ Ping (1 ms) แต่ SNMP ไม่ตอบ: No SNMP reply from 127.0.0.4:11699 within 2500 ms (device down, UDP blocked, or wrong community/credentials) ตรวจสอบ SNMP agent, community/ข้อมูล v3 และ ACL
+
+ดูการแจ้งเตือนทั้งหมด →
+เปิดการแจ้งเตือนบนเดสก์ท็อป
+450
+
+=== <select> options on this page ===
+[ทุกประเภท] <- ทุกประเภท | Router | Core Switch | Distribution Switch | Edge Switch | Firewall | Server
+[ทุกสถานะ] <- ทุกสถานะ | Online | Warning | Offline
+[ทุกสถานที่] <- ทุกสถานที่ | -
+
+=== buttons ===
+TH / EN / 2 / N NetMonitor Administrator Admin / สร้างอุปกรณ์จาก Config / สำรองข้อมูล Config / ดูการแจ้งเตือนทั้งหมด → / เปิดการแจ้งเตือนบนเดสก์ท็อป / ดูการแจ้งเตือนทั้งหมด → / เปิดการแจ้งเตือนบนเดสก์ท็อป

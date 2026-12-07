@@ -3,6 +3,8 @@
  * closely when scripts/ui-check.mjs flags it.
  *
  *   node scripts/ui-probe.mjs /ports
+ *   PROBE_SCREENSHOT=ports.png node scripts/ui-probe.mjs /ports   (also saves a screenshot)
+ *   PROBE_CLICK=การจัดการ PROBE_SCREENSHOT=menu.png node scripts/ui-probe.mjs /devices   (click a button first)
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, existsSync } from 'node:fs';
@@ -59,7 +61,7 @@ const main = async () => {
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--disable-gpu',
-      '--window-size=1600,1200',
+      process.env.PROBE_TALL ? '--window-size=1600,2400' : '--window-size=1600,1200',
       'about:blank',
     ],
     { stdio: 'ignore' }
@@ -125,6 +127,23 @@ const main = async () => {
     })()
   `);
   await sleep(2500);
+
+  // PROBE_CLICK=text clicks the first button, link or table row whose text starts with that text
+  if (process.env.PROBE_CLICK) {
+    const clicked = await evaluate(
+      `(() => { const b = [...document.querySelectorAll('button, a, tr')].find(x => x.innerText.trim().startsWith(${JSON.stringify(process.env.PROBE_CLICK)})); if (b) b.click(); return !!b; })()`
+    );
+    console.log(`clicked "${process.env.PROBE_CLICK}": ${clicked}`);
+    await sleep(600);
+  }
+
+  // PROBE_SCREENSHOT=shot.png also saves what the page looks like
+  if (process.env.PROBE_SCREENSHOT) {
+    const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(process.env.PROBE_SCREENSHOT, Buffer.from(data, 'base64'));
+    console.log(`screenshot -> ${process.env.PROBE_SCREENSHOT}`);
+  }
 
   console.log(`=== ${ROUTE} ===`);
   console.log(await evaluate('document.body.innerText'));

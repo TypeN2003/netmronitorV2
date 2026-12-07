@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { useNetworkData, DEFAULT_RUCKUS_ONE_URL } from '../context/NetworkDataContext';
+import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import { BackupManager } from '../components/settings/BackupManager';
+import { TemplateManager } from '../components/settings/TemplateManager';
 import { api } from '../services/api';
 import {
   Settings,
@@ -240,7 +241,12 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {/* Tab Content: Automated Backup Manager */}
-      {activeTab === 'backups' && <BackupManager />}
+      {activeTab === 'backups' && (
+        <div className="space-y-6">
+          <BackupManager />
+          <TemplateManager />
+        </div>
+      )}
 
       {/* Tab Content: General & Telemetry */}
       {activeTab === 'general' && (
@@ -355,17 +361,19 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('ruckusOneUrlLabel')}</label>
-                <input
-                  type="url"
-                  value={formData.ruckusOneUrl ?? DEFAULT_RUCKUS_ONE_URL}
-                  onChange={e => setFormData({ ...formData, ruckusOneUrl: e.target.value })}
-                  placeholder={DEFAULT_RUCKUS_ONE_URL}
-                  pattern="https://.*"
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">{t('ruckusOneUrlHint')}</p>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('uiThemeLabel')}</label>
+                <select
+                  value={theme}
+                  onChange={e => {
+                    if (e.target.value !== theme) toggleTheme();
+                  }}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white focus:outline-none"
+                >
+                  <option value="light">{t('themeLightOption')}</option>
+                  <option value="dark">{t('themeDarkOption')}</option>
+                </select>
               </div>
+
             </div>
           </div>
 
@@ -429,10 +437,61 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-1.5 pt-1">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-cyan-500" />
-              <span>{t('thresholdsEnvHint')}</span>
-            </p>
+          </div>
+
+          {/* Section 3: alert conditions (ทก. 2.3.11), read by the collector on every cycle */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+              <AlertTriangle className="w-4 h-4 text-amber-500" />
+              {t('alertThresholdsTitle')}
+            </h2>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+              {(
+                [
+                  { key: 'cpuThreshold', label: t('thresholdCpu'), unit: '%', min: 1, max: 100 },
+                  { key: 'ramThreshold', label: t('thresholdRam'), unit: '%', min: 1, max: 100 },
+                  { key: 'tempThreshold', label: t('thresholdTemp'), unit: '°C', min: 20, max: 150 },
+                  { key: 'portUtilThreshold', label: t('thresholdPortUtil'), unit: '%', min: 1, max: 100 },
+                  { key: 'vlanTrafficThresholdMbps', label: t('thresholdVlan'), unit: 'Mbps', min: 0, max: 1000000 },
+                ] as const
+              ).map(field => (
+                <div key={field.key}>
+                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{field.label}</label>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={field.min}
+                      max={field.max}
+                      value={formData[field.key]}
+                      onChange={e => setFormData({ ...formData, [field.key]: parseInt(e.target.value) || 0 })}
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
+                    />
+                    <span className="text-slate-400 font-mono">{field.unit}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <ul className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1 list-disc pl-5">
+              <li>{t('thresholdHintResource')}</li>
+              <li>{t('thresholdHintPort')}</li>
+              <li>{t('thresholdHintPortDown')}</li>
+              <li>{t('thresholdHintVlan')}</li>
+            </ul>
+
+            <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-2 border-t border-slate-200 dark:border-slate-800">
+              <input
+                type="checkbox"
+                checked={formData.notifyAdminLogin}
+                onChange={e => setFormData({ ...formData, notifyAdminLogin: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">{t('notifyAdminLogin')}</span>
+                <span className="block text-[11px] text-slate-400">{t('notifyAdminLoginHint')}</span>
+              </span>
+            </label>
           </div>
 
           <div className="flex justify-end">

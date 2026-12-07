@@ -1,0 +1,20 @@
+
+checking http://127.0.0.1:3001 as icmp-viewer@netmonitor.internal
+
+login OK -> /dashboard (role: Viewer)
+
+PASS  Dashboard      1201 chars rendered
+FAIL  Devices          1332 chars rendered
+        - missing expected text: CSW1, DisFloor1, viOS
+PASS  Ports          correctly refused (403)
+PASS  VLANs          correctly refused (403)
+FAIL  Topology          652 chars rendered
+        - missing expected text: CSW1
+PASS  Alerts         correctly refused (403)
+PASS  Event Logs     correctly refused (403)
+PASS  Statistics     correctly refused (403)
+PASS  Users          correctly refused (403)
+PASS  Settings       correctly refused (403)
+PASS  Access Points  515 chars rendered
+
+9/11 pages clean

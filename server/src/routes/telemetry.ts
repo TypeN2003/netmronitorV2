@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
-import { requireAuth, requireOperator, type AuthedRequest } from '../middleware/auth.js';
+import { HttpError, requireAuth, requireOperator, type AuthedRequest } from '../middleware/auth.js';
 import { hourMinute, nowTimestamp } from '../utils/time.js';
-import { getLastCycleSummary, runPollCycle } from '../services/poller.js';
+import { getLastCycleSummary, runPollCycle, summaryForRole } from '../services/poller.js';
 import { getSettings } from '../services/settings.js';
 import { events } from '../services/events.js';
 import { env } from '../env.js';
@@ -19,16 +19,18 @@ telemetryRouter.use(requireAuth);
  */
 telemetryRouter.post(
   '/refresh',
-  asyncHandler(async (_req, res) => {
+  // Starts a poll cycle against every device: operator action (Viewer pages refresh by refetching)
+  requireOperator,
+  asyncHandler(async (req: AuthedRequest, res) => {
     const summary = await runPollCycle();
-    res.json(summary);
+    res.json(summaryForRole(summary, req.user!.role));
   })
 );
 
 /** GET /api/telemetry/status — collector health, for the "last sync" line in the header. */
 telemetryRouter.get(
   '/status',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const [settings, deviceCount, pollableCount, sampleCount] = await Promise.all([
       getSettings(),
       prisma.device.count(),
@@ -42,12 +44,12 @@ telemetryRouter.get(
       intervalSeconds: settings.snmpInterval,
       timeoutMs: settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs,
       concurrency: env.snmp.concurrency,
-      cpuThreshold: env.cpuThreshold,
-      ramThreshold: env.ramThreshold,
+      cpuThreshold: settings.cpuThreshold,
+      ramThreshold: settings.ramThreshold,
       deviceCount,
       pollableCount,
       sampleCount,
-      lastCycle: last,
+      lastCycle: last ? summaryForRole(last, req.user!.role) : null,
       serverTime: nowTimestamp(),
     });
   })
@@ -65,10 +67,17 @@ telemetryRouter.get(
  */
 telemetryRouter.get(
   '/history',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const hours = Math.min(168, Math.max(1, Number(req.query.hours) || 6));
     const points = Math.min(48, Math.max(2, Number(req.query.points) || 6));
     const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
+    // The network-wide graph is Dashboard material every role sees (ทก. 2.3.2.3); one
+    // device's CPU / RAM history is deep detail, Admin / Engineer only (ทก. 2.3.6.2.3)
+    const role = req.user!.role;
+    const operator = role === 'Admin' || role === 'Engineer';
+    if (deviceId && !operator) {
+      throw new HttpError(403, 'Per-device history requires one of these roles: Admin, Engineer', 'FORBIDDEN_ROLE');
+    }
 
     const windowMs = hours * 3600 * 1000;
     const until = Date.now();
@@ -113,7 +122,8 @@ telemetryRouter.get(
 
       bucket.cpu.push(sample.cpu);
       bucket.ram.push(sample.ram);
-      bucket.temp.push(sample.temp);
+      // 0 = that device has no readable sensor; averaging it in would drag the line down
+      if (sample.temp > 0) bucket.temp.push(sample.temp);
       bucket.pingMs.push(sample.pingMs);
 
       const instant = bucket.trafficByInstant.get(sample.takenAt) ?? { inbound: 0, outbound: 0 };
@@ -144,7 +154,7 @@ telemetryRouter.get(
       time: hourMinute(new Date(bucket.startMs)),
       cpu: Math.round(mean(bucket.cpu)),
       ram: Math.round(mean(bucket.ram)),
-      temp: Math.round(mean(bucket.temp)),
+      temp: bucket.temp.length > 0 ? Math.round(mean(bucket.temp)) : null,
       pingMs: mean(bucket.pingMs),
     }));
 
@@ -154,7 +164,10 @@ telemetryRouter.get(
       points: ordered.length,
       sampleCount: samples.length,
       traffic,
-      resource,
+      // CPU / RAM / temperature / ping history is device detail (ทก. 2.3.6.2.3): a Viewer
+      // gets only the network-wide traffic graph of the Dashboard (ทก. 2.3.2.3)
+      resource: operator ? resource : [],
+      ...(operator ? {} : { restricted: true as const }),
     });
   })
 );
@@ -218,13 +231,58 @@ export const streamHandler = (req: AuthedRequest, res: import('express').Respons
 
   send({ type: 'hello', at: nowTimestamp(), user: req.user?.name });
 
-  const unsubscribe = events.subscribe(send);
-  // Comment frames keep proxies and browsers from dropping an idle connection
-  const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 25000);
-
-  req.on('close', () => {
+  // Every tab shares one event bus, so the role filter has to happen per connection.
+  // Alert and syslog events quote device detail (CPU %, SNMP errors) and point at pages
+  // a Viewer cannot open (ทก. 2.3.6.2.3); device / telemetry events only carry ids and
+  // counts, and the browser refetches through the role-aware routes.
+  const operator = req.user?.role === 'Admin' || req.user?.role === 'Engineer';
+  const unsubscribe = events.subscribe(event => {
+    if (!operator && (event.type === 'alert' || event.type === 'syslog')) return;
+    send(event);
+  });
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
     clearInterval(heartbeat);
     unsubscribe();
     res.end();
-  });
+  };
+
+  // Comment frames keep proxies and browsers from dropping an idle connection. Each beat
+  // also re-reads the account: the role filter above was decided at connect time, so a
+  // stream must not outlive a role change, a suspension or a deleted account.
+  const userId = req.user?.id;
+  const roleAtConnect = req.user?.role;
+  const heartbeat = setInterval(() => {
+    void (async () => {
+      if (closed) return;
+      const current = userId
+        ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => undefined)
+        : null;
+      if (closed) return;
+      if (current === undefined) {
+        // Database hiccup: keep the stream, check again on the next beat
+        res.write(': keep-alive\n\n');
+        return;
+      }
+      const reason = !current
+        ? 'account_deleted'
+        : current.status !== 'Active'
+          ? 'account_suspended'
+          : current.role !== roleAtConnect
+            ? 'role_changed'
+            : null;
+      if (reason) {
+        // The browser reconnects through requireAuth, which re-applies the right role
+        // (or answers 401 / 403 for a deleted / suspended account)
+        send({ type: 'session', at: nowTimestamp(), reason });
+        close();
+        return;
+      }
+      res.write(': keep-alive\n\n');
+    })();
+  }, Number(process.env.SSE_HEARTBEAT_MS) || 25000);
+
+  req.on('close', close);
 };

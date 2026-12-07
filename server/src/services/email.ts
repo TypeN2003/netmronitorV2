@@ -245,6 +245,22 @@ export const emailRecovery = async (input: {
   }
 };
 
+/** Email a security event (an Admin signed in). No severity filter or cooldown. Never throws. */
+export const emailSecurityEvent = async (heading: string, rows: Array<[string, string]>): Promise<void> => {
+  try {
+    const settings = await getSettings();
+    if (!isConfigured(settings)) return;
+    const title = `NetMonitor — ${heading}`;
+    const footer = 'ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่านทันทีและตรวจสอบบันทึกเหตุการณ์ (Event Logs)';
+    const result = await enqueue(() =>
+      sendEmail(configFrom(settings), `[NetMonitor] ${heading}`, shell('#5b3cc4', title, rows, footer), plain(title, rows, footer))
+    );
+    if (!result.ok) console.warn(`[email] could not send security notice: ${result.error}`);
+  } catch (error) {
+    console.warn('[email] security notice failed:', error instanceof Error ? error.message : error);
+  }
+};
+
 /** What the Test button sends. Reports the real outcome, including the server's reason. */
 export const sendTestEmail = async (
   config: SmtpConfig & { from: string; to: string },

@@ -1,0 +1,216 @@
+import { prisma } from '../prisma.js';
+import { uid } from '../utils/id.js';
+import { writeLogs, type LogInput } from './logs.js';
+
+export const LINK_TYPES = ['fiber_10g', 'copper_1g', 'fiber_40g', 'trunk'] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
+
+export const LINK_SPEED_LABEL: Record<string, string> = {
+  fiber_10g: '10 Gbps SFP+',
+  copper_1g: '1 Gbps Cat6',
+  fiber_40g: '40 Gbps QSFP+',
+  trunk: 'VLAN 802.1Q Trunk',
+};
+
+/** Pick the drawing style from the negotiated speed of the port the neighbour sits on. */
+export const linkTypeForSpeed = (speedMbps: number): LinkType => {
+  if (speedMbps >= 40000) return 'fiber_40g';
+  if (speedMbps >= 10000) return 'fiber_10g';
+  return 'copper_1g';
+};
+
+// ---------------------------------------------------------------- layered layout (ทก. 2.3.4.1)
+
+/*
+ * One band per layer: ISP/Router -> Firewall -> Core -> Distribution -> Access.
+ * A band holds one or more lines of up to PER_LINE devices. Distribution and Access are
+ * where most devices end up, so they start taller (2 and 3 lines); any band grows by
+ * a line when it fills up, and the bands below it move down.
+ *
+ * KEEP IN SYNC with tierBands() in src/pages/TopologyPage.tsx, which draws the bands
+ * from the same node counts.
+ */
+export const TIER_DEFAULT_LINES: Record<number, number> = { 1: 1, 2: 1, 3: 1, 4: 2, 5: 3 };
+export const LINE_HEIGHT = 150;
+export const PER_LINE = 6;
+const BANDS_TOP = 10;
+/** Gap between the top of a band (or line) and the top of its node card */
+const NODE_OFFSET = 45;
+const NODE_WIDTH = 176;
+const NODE_GAP = 220;
+/** Lines are centred on the default canvas width (1350px), which fits PER_LINE cards */
+const CENTER_X = 675;
+
+export interface TierBand {
+  tier: number;
+  top: number;
+  lines: number;
+}
+
+/** Where each layer's band starts and how many lines it has, from how many nodes it holds. */
+export const tierBands = (countByTier: Record<number, number>): TierBand[] => {
+  let top = BANDS_TOP;
+  return [1, 2, 3, 4, 5].map(tier => {
+    const lines = Math.max(TIER_DEFAULT_LINES[tier], Math.ceil((countByTier[tier] ?? 0) / PER_LINE));
+    const band = { tier, top, lines };
+    top += lines * LINE_HEIGHT;
+    return band;
+  });
+};
+
+/** y of the node cards on one line of a band */
+export const lineY = (band: TierBand, line: number): number => band.top + NODE_OFFSET + line * LINE_HEIGHT;
+
+const countTiers = (nodes: Array<{ tier: number }>): Record<number, number> => {
+  const counts: Record<number, number> = {};
+  for (const n of nodes) counts[n.tier] = (counts[n.tier] ?? 0) + 1;
+  return counts;
+};
+
+/** The first line of a layer, for a node that is about to be laid out properly. */
+export const firstLineY = async (tier: number): Promise<number> => {
+  const nodes = await prisma.topologyNode.findMany({ select: { tier: true } });
+  const band = tierBands(countTiers(nodes)).find(b => b.tier === tier);
+  return band ? lineY(band, 0) : 0;
+};
+
+/**
+ * Put every node of the given tiers into its layer band, ordered so a child sits under
+ * its parent (the x of the node it links to one layer up), then by name, wrapped into
+ * lines of PER_LINE and each line centred. Tiers are done top-down, so a lower band
+ * follows the one above it.
+ */
+export const layoutTiers = async (tiers: number[] = [1, 2, 3, 4, 5]): Promise<void> => {
+  const [nodes, links] = await Promise.all([prisma.topologyNode.findMany(), prisma.topologyLink.findMany()]);
+  const bands = tierBands(countTiers(nodes));
+  const position = new Map(nodes.map(n => [n.id, { x: n.x, tier: n.tier }]));
+
+  for (const tier of [...new Set(tiers)].sort((a, b) => a - b)) {
+    const row = nodes.filter(n => n.tier === tier);
+    const band = bands.find(b => b.tier === tier);
+    if (row.length === 0 || !band) continue;
+
+    // The parent is the linked node in an upper tier; with several, the nearest layer wins
+    const parentX = (id: string): number => {
+      const ups = links
+        .map(l => (l.source === id ? l.target : l.target === id ? l.source : null))
+        .map(other => (other ? position.get(other) : undefined))
+        .filter((p): p is { x: number; tier: number } => Boolean(p) && p!.tier < tier)
+        .sort((a, b) => b.tier - a.tier);
+      return ups.length > 0 ? ups[0].x : Number.MAX_SAFE_INTEGER;
+    };
+
+    const ordered = row
+      .map(n => ({ node: n, px: parentX(n.id) }))
+      .sort((a, b) => a.px - b.px || a.node.label.localeCompare(b.node.label));
+
+    const updates = ordered.map(({ node }, i) => {
+      const line = Math.floor(i / PER_LINE);
+      const onLine = Math.min(PER_LINE, ordered.length - line * PER_LINE);
+      const startX = Math.max(20, CENTER_X - ((onLine - 1) * NODE_GAP) / 2 - NODE_WIDTH / 2);
+      const x = Math.round(startX + (i % PER_LINE) * NODE_GAP);
+      position.set(node.id, { x, tier });
+      return prisma.topologyNode.update({ where: { id: node.id }, data: { x, y: lineY(band, line) } });
+    });
+    await prisma.$transaction(updates);
+  }
+};
+
+export interface ResolvedNeighbor {
+  localPort: string;
+  remotePort: string;
+  remoteDeviceId: string;
+  speedMbps: number;
+}
+
+/**
+ * Turn LLDP/CDP neighbours into Topology links with port names on both ends (ทก. 2.3.4.3).
+ *
+ * - Both devices must already be on the map; the poller never adds nodes by itself.
+ * - An existing link keeps whatever port names a human typed; only blanks are filled,
+ *   and links the poller created itself are kept current.
+ * - The upper tier (lower number) becomes the source, so the line reads Core -> Distribution.
+ */
+export const syncDiscoveredLinks = async (deviceId: string, neighbors: ResolvedNeighbor[]): Promise<void> => {
+  if (neighbors.length === 0) return;
+
+  const ownNode = await prisma.topologyNode.findFirst({ where: { deviceId } });
+  if (!ownNode) return;
+
+  const remoteNodes = await prisma.topologyNode.findMany({
+    where: { deviceId: { in: neighbors.map(n => n.remoteDeviceId) } },
+  });
+  const nodeByDevice = new Map(remoteNodes.map(n => [n.deviceId as string, n]));
+  const logs: LogInput[] = [];
+
+  for (const neighbor of neighbors) {
+    const remote = nodeByDevice.get(neighbor.remoteDeviceId);
+    if (!remote || remote.id === ownNode.id) continue;
+
+    const existing = await prisma.topologyLink.findFirst({
+      where: {
+        OR: [
+          { source: ownNode.id, target: remote.id },
+          { source: remote.id, target: ownNode.id },
+        ],
+      },
+    });
+
+    if (existing) {
+      const ownIsSource = existing.source === ownNode.id;
+      const ownEnd = ownIsSource ? existing.sourcePort : existing.targetPort;
+      const farEnd = ownIsSource ? existing.targetPort : existing.sourcePort;
+
+      // A link whose ports nobody typed belongs to discovery. There, each switch is the
+      // authority on its own interface name; what it says about the far end only fills a
+      // blank until the far switch reports for itself. Ports a human typed are never touched.
+      const ownedByDiscovery = existing.discovered || (!existing.sourcePort && !existing.targetPort);
+      const nextOwn = ownedByDiscovery ? neighbor.localPort || ownEnd : ownEnd || neighbor.localPort;
+      const nextFar = farEnd || neighbor.remotePort;
+      const sourcePort = (ownIsSource ? nextOwn : nextFar) || null;
+      const targetPort = (ownIsSource ? nextFar : nextOwn) || null;
+
+      if (sourcePort !== existing.sourcePort || targetPort !== existing.targetPort) {
+        await prisma.topologyLink.update({
+          where: { id: existing.id },
+          data: { sourcePort, targetPort, ...(ownedByDiscovery ? { discovered: true } : {}) },
+        });
+        if (!existing.sourcePort && !existing.targetPort) {
+          logs.push({
+            severity: 'Notice',
+            host: ownNode.label,
+            ip: ownNode.ip,
+            tag: '%NETMON-5-LINK_DISCOVERED',
+            message: `Link ports learned over LLDP/CDP: ${ownNode.label} ${neighbor.localPort} <-> ${remote.label} ${neighbor.remotePort}`,
+          });
+        }
+      }
+      continue;
+    }
+
+    const ownIsSource = ownNode.tier <= remote.tier;
+    const linkType = linkTypeForSpeed(neighbor.speedMbps);
+    await prisma.topologyLink.create({
+      data: {
+        id: uid('link'),
+        source: ownIsSource ? ownNode.id : remote.id,
+        target: ownIsSource ? remote.id : ownNode.id,
+        sourcePort: ownIsSource ? neighbor.localPort : neighbor.remotePort,
+        targetPort: ownIsSource ? neighbor.remotePort : neighbor.localPort,
+        linkType,
+        speed: LINK_SPEED_LABEL[linkType],
+        status: 'up',
+        discovered: true,
+      },
+    });
+    logs.push({
+      severity: 'Notice',
+      host: ownNode.label,
+      ip: ownNode.ip,
+      tag: '%NETMON-5-LINK_DISCOVERED',
+      message: `Topology link discovered over LLDP/CDP: ${ownNode.label} ${neighbor.localPort} <-> ${remote.label} ${neighbor.remotePort}`,
+    });
+  }
+
+  await writeLogs(logs);
+};

@@ -1,0 +1,113 @@
+PASS  admin login (test DB)
+PASS  create Engineer account through the Admin API
+PASS  create Viewer account through the Admin API
+PASS  engineer + viewer login
+PASS  settings: pingTimeoutMs 2500, cpu/ram threshold 100
+PASS  create device icmp-ok (127.0.0.1:11621)
+PASS  create device icmp-silent (127.0.0.3:11622)
+PASS  create device icmp-dead (192.0.2.10:161)
+PASS  create device icmp-blocked (127.0.0.5:11621)
+
+--- Cycle 1: four ping/SNMP combinations, devices never seen before
+PASS  refresh polls 4 devices  -> {"status":200,"polled":4,"ms":8153}
+PASS  exactly 1 ICMP echo per device in the cycle  -> {"127.0.0.5":1,"192.0.2.10":1,"127.0.0.1":1,"127.0.0.3":1}
+PASS  ping is called with count 1 (-n 1 / -c 1)  -> ["-n","1","-w","2500","127.0.0.5"]
+PASS  ping yes + SNMP yes -> online / ok  -> {"status":"online","reason":"ok"}
+PASS  icmp.alive true, rttMs > 0  -> {"alive":true,"rttMs":1}
+PASS  snmp.ok true, rttMs > 0  -> {"ok":true,"rttMs":17}
+PASS  device.pingMs > 0 (ICMP RTT)  -> 1
+PASS  ping yes + SNMP no -> warning / snmp_silent  -> {"status":"warning","reason":"snmp_silent"}
+PASS  icmp alive, snmp.ok false, snmp.rttMs null  -> {"icmp":{"alive":true,"rttMs":1},"snmp":{"ok":false,"rttMs":null}}
+PASS  lastSeen still Never  -> Never
+PASS  ping no + SNMP no -> offline / icmp_timeout  -> {"status":"offline","reason":"icmp_timeout"}
+PASS  icmp.alive false, rttMs null, snmp.ok false  -> {"icmp":{"alive":false,"rttMs":null},"snmp":{"ok":false,"rttMs":null}}
+PASS  lastError explains both failures (Admin)  -> Ping failed: No ICMP echo reply within 2500 ms. SNMP failed: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials)
+PASS  ping no + SNMP yes -> online / icmp_blocked [ping dropped by the test shim]  -> {"status":"online","reason":"icmp_blocked"}
+PASS  icmp.alive false, snmp.ok true  -> {"icmp":{"alive":false,"rttMs":null},"snmp":{"ok":true,"rttMs":20}}
+PASS  no SNMP Not Responding alert while lastSeen is Never  -> []
+PASS  no Device Unreachable alert for a device never reached  -> []
+PASS  no alert for icmp_blocked  -> []
+
+--- GET /api/devices/:id/status per role
+PASS  Admin /status: documented fields + lastError  -> icmp,id,ip,lastError,lastPolledAt,lastSeen,name,snmp,status,statusReason
+PASS  Engineer /status has lastError  -> icmp,id,ip,lastError,lastPolledAt,lastSeen,name,snmp,status,statusReason
+PASS  Viewer /status: documented fields, no lastError  -> icmp,id,ip,lastPolledAt,lastSeen,name,restricted,snmp,status,statusReason
+PASS  Viewer /status: no forbidden keys; icmp has alive, snmp has ok (rttMs optional)  -> {"hits":[],"body":{"id":"dev-8cb022a88c","name":"icmp-silent","ip":"127.0.0.3","status":"warning","statusReason":"snmp_silent","icmp":{"alive":true},"snmp":{"ok":false},"lastSeen":"Never","lastPolledAt":"2026-12-06 22:29:29","restricted":true}}
+PASS  /status of unknown id -> 404 (admin + viewer)  -> {"admin":404,"viewer":404}
+PASS  /status without token -> 401  -> 401
+
+--- Viewer: every channel that carries device data
+PASS  Viewer GET /devices 200  -> 200
+PASS  Viewer GET /devices: no forbidden keys  -> []
+PASS  Viewer GET /devices: restricted:true on every device
+INFO  Viewer GET /devices keys of one device  -> id,ip,lastPolledAt,lastSeen,location,model,name,overThreshold,rack,restricted,status,statusReason,type,uptime,vendor
+PASS  Viewer: overThreshold {cpu,ram} booleans on a device SNMP answered  -> {"cpu":false,"ram":false}
+PASS  Viewer: no overThreshold on an snmp_silent device (no data)
+PASS  Admin GET /devices still gets the full record (cpu present, not restricted)
+PASS  Viewer GET /devices/:id: restricted, no forbidden keys  -> []
+PASS  Viewer /bootstrap devices: restricted, no forbidden keys  -> []
+INFO  Viewer /bootstrap forbidden-looking keys outside devices (review)  -> ["$.settings.snmpInterval"]
+PASS  Viewer /bootstrap: no ports / alerts / syslogs / backups  -> {"portsByDevice":"","alerts":0,"syslogs":0,"backups":0}
+PASS  Viewer POST /devices/:id/poll -> 403 and no ping sent  -> {"status":403,"pings":0}
+PASS  Engineer single-device poll = 1 ICMP echo, to that device only  -> {"status":200,"pings":["127.0.0.1"]}
+PASS  Viewer POST /telemetry/refresh -> 403 and no ping sent  -> {"status":403,"pings":0}
+INFO  Viewer POST /devices/:id/poll and /telemetry/refresh HTTP status  -> {"poll":403,"refresh":403}
+PASS  Viewer GET /telemetry/status: lastCycle.devices = {id,name,ip,ok}  -> {"id":"dev-1207af6c83","name":"icmp-ok","ip":"127.0.0.1","ok":true}
+INFO  Viewer GET /telemetry/status top-level keys  -> concurrency,cpuThreshold,deviceCount,intervalSeconds,lastCycle,pollableCount,pollerEnabled,ramThreshold,sampleCount,serverTime,timeoutMs
+PASS  Viewer /telemetry/history?deviceId= -> 403  -> 403
+PASS  Engineer /telemetry/history?deviceId= -> 200  -> 200
+PASS  Viewer network-wide /telemetry/history -> 200 (Dashboard graph)  -> 200
+PASS  Viewer GET /alerts -> 403  -> 403
+PASS  Viewer GET /syslogs -> 403  -> 403
+PASS  Viewer GET /ports/dev-1207af6c83 -> 403  -> 403
+
+--- Cycle 2: devices that were seen before go silent / unreachable (SSE open)
+PASS  simulate "seen before" on icmp-silent + icmp-dead (direct write to the TEST DB)  -> 2
+PASS  cycle 2: 1 echo per device  -> {"127.0.0.5":1,"192.0.2.10":1,"127.0.0.1":1,"127.0.0.3":1}
+PASS  seen-before + ping yes / SNMP no -> Warning "SNMP Not Responding"  -> ["icmp-silent|SNMP Not Responding|warning","icmp-dead|Device Unreachable|critical"]
+PASS  seen-before + ping no / SNMP no -> Critical "Device Unreachable"  -> ["icmp-silent|SNMP Not Responding|warning","icmp-dead|Device Unreachable|critical"]
+PASS  SNMP Not Responding alert has Thai category/message  -> {"categoryTh":"Ping ได้แต่ SNMP ไม่ตอบ","messageTh":"อุปกรณ์ตอบ Ping (1 ms) แต่ SNMP ไม่ตอบ: No SNMP reply from 1"}
+PASS  SSE /api/stream: Admin receives alert events  -> {"hello":1,"alert":2,"syslog":2,"telemetry":1}
+PASS  SSE /api/stream: Viewer receives no alert / syslog events  -> {"hello":1,"telemetry":1}
+PASS  SSE: Viewer still gets telemetry events, none carry forbidden keys  -> {"types":{"hello":1,"telemetry":1},"hits":[]}
+
+--- Cycle 3: nothing changed -> no duplicate alerts
+PASS  alerts only on the transition, not every cycle  -> {"before":2,"after":2}
+
+--- Recovery: start an agent on udp/11622 (icmp-silent comes back)
+PASS  second fake switch answering on udp/11622
+FAIL  snmp_silent -> online / ok  -> {"status":"warning","reason":"snmp_silent","lastError":"Answers ping (1 ms) but not SNMP: No SNMP reply from 127.0.0.3:11622 within 2500 ms (device down, UDP blocked, or wrong community/credentials)","refresh":{"http":200,"polled":4,"devices":[{"id":"dev-e48c24a7b3","name":"icmp-blocked","ip":"127.0.0.5","ok":true,"responseMs":14},{"id":"dev-974fd9cea0","name":"icmp-dead","ip":"192.0.2.10","ok":false,"error":"Ping failed: No ICMP echo reply within 2500 ms. SNMP failed: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials)","responseMs":5027},{"id":"dev-1207af6c83","name":"icmp-ok","ip":"127.0.0.1","ok":true,"responseMs":11},{"id":"dev-8cb022a88c","name":"icmp-silent","ip":"127.0.0.3","ok":false,"error":"\nInvalid `prisma.port.upsert()` invocation in\nE:\\pj\\netmronitorV2\\server\\src\\services\\poller.ts:195:19\n\n  192 };\n  193 \n  194 operations.push(\n→ 195   prisma.port.upsert(\nSocket timeout (the database failed to respond to a query within the configured timeout— see https://pris.ly/d/sqlite-connector for more details).","responseMs":7}]},"pings":["127.0.0.5","192.0.2.10","127.0.0.1","127.0.0.3"]}
+INFO  recovery retry on the next cycle  -> {"status":"warning","reason":"snmp_silent","error":"\nInvalid `prisma.port.upsert()` invocation in\nE:\\pj\\netmronitorV2\\server\\src\\services\\poller.ts:195:19\n\n  192 };\n  193 \n  194 operations.push(\n→ 195   prisma.port.upsert(\nSocket timeout (the database "}
+FAIL  recovery resolves "SNMP Not Responding"  -> active
+FAIL  Event Log has DEVICE_RECOVERED for icmp-silent
+
+--- offline -> snmp_silent: icmp-dead now answers ping (127.0.0.4) but no SNMP (udp/11699)
+PASS  offline -> warning / snmp_silent  -> {"status":"warning","reason":"snmp_silent"}
+PASS  Device Unreachable resolved once ping answers again  -> [["SNMP Not Responding","active"],["Device Unreachable","resolved"]]
+PASS  SNMP Not Responding opened (seen before, SNMP still silent)  -> [["SNMP Not Responding","active"],["Device Unreachable","resolved"]]
+
+--- snmp_silent -> offline (ping stops too)
+PASS  snmp_silent -> offline / icmp_timeout  -> {"status":"offline","reason":"icmp_timeout"}
+PASS  first ping miss after snmp_silent: no Device Unreachable yet  -> [["SNMP Not Responding","active"]]
+PASS  Event Log has ICMP_MISS for the first miss
+PASS  second consecutive miss -> Critical Device Unreachable  -> {"alerts":[["Device Unreachable","critical"],["SNMP Not Responding","warning"]],"cycleResultForDevice":"Ping failed: No ICMP echo reply within 2500 ms. SNMP failed: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/cred"}
+PASS  SNMP Not Responding stays open while offline (no false "recovered")  -> [["Device Unreachable","active"],["SNMP Not Responding","active"]]
+PASS  third miss: no duplicate alert  -> {"before":2,"after":2}
+
+--- icmp_blocked on a healthy device (shim drops echo to 127.0.0.1)
+PASS  online/ok -> online/icmp_blocked  -> {"status":"online","reason":"icmp_blocked","icmp":{"alive":false,"rttMs":null},"lastPolledAt":"2026-12-06 22:30:55","refresh":{"http":200,"polled":4},"pings":[{"at":1796571055104,"ip":"127.0.0.5","args":["-n","1","-w","2500","127.0.0.5"],"dropped":true},{"at":1796571055105,"ip":"192.0.2.10","args":["-n","1","-w","2500","192.0.2.10"],"dropped":false},{"at":1796571055110,"ip":"127.0.0.1","args":["-n","1","-w","2500","127.0.0.1"],"dropped":true},{"at":1796571055112,"ip":"127.0.0.3","args":["-n","1","-w","2500","127.0.0.3"],"dropped":false}]}
+PASS  no alert raised for icmp_blocked
+PASS  Event Log records the icmp_blocked status change
+PASS  icmp_blocked -> ok when echo comes back
+
+--- Two simultaneous refreshes share one cycle
+PASS  two concurrent refreshes -> still 1 echo per device  -> {"127.0.0.5":1,"192.0.2.10":1,"127.0.0.1":1,"127.0.0.3":1}
+
+--- Refresh pressed while a single-device poll is still running
+PASS  full Refresh during a single-device poll still polls every device  -> {"polled":4,"pings":{"192.0.2.10":2,"127.0.0.5":1,"127.0.0.1":1,"127.0.0.3":1}}
+
+--- Two new switches answer SNMP for the first time in the same full cycle
+FAIL  both new switches stored as reachable on their first full cycle  -> [{"status":"offline","reason":null,"error":"Socket timeout (the database failed to respond to a query within the configured timeout— see https://pris.ly/d/sqlite-co"},{"status":"offline","reason":null,"error":"Socket timeout (the database failed to respond to a query within the configured timeout— see https://pris.ly/d/sqlite-co"}]
+INFO  total ping executions during the run (real + shim-dropped)  -> {"total":58,"dropped":14}
+
+summary: 77 passed, 4 failed

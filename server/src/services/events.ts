@@ -5,7 +5,8 @@ export type NetMonitorEvent =
   | { type: 'alert'; at: string; alertId: string; severity: string; deviceName: string; message: string }
   | { type: 'device'; at: string; deviceId: string; action: 'created' | 'updated' | 'deleted' }
   | { type: 'syslog'; at: string; host: string; severity: string; message: string }
-  | { type: 'settings'; at: string };
+  | { type: 'settings'; at: string }
+  | { type: 'wireless'; at: string };
 
 /**
  * In-process pub/sub that backs the `/api/stream` SSE endpoint.

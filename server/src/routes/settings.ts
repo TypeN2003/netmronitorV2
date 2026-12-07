@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
 import { authorOf, requireAuth, requireOperator, requirePermission, type AuthedRequest } from '../middleware/auth.js';
-import { serializeSettings } from '../services/serialize.js';
+import { serializeSettings, serializeSettingsForRole } from '../services/serialize.js';
 import { getSettings } from '../services/settings.js';
 import { writeLog } from '../services/logs.js';
 import { events } from '../services/events.js';
@@ -18,8 +18,9 @@ settingsRouter.use(requireAuth);
 
 settingsRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    res.json(serializeSettings(await getSettings()));
+  asyncHandler(async (req: AuthedRequest, res) => {
+    // Viewer gets thresholds + interval only (see serializeSettingsForRole)
+    res.json(serializeSettingsForRole(await getSettings(), req.user!.role));
   })
 );
 
@@ -29,7 +30,9 @@ settingsRouter.get(
  * Fields that really change behaviour:
  *   snmpInterval  — how often the collector polls (minimum 15 s, enforced here and in the poller)
  *   pingTimeoutMs — how long one SNMP request waits before the device counts as unreachable
- *   ruckusOneUrl  — the cloud Wi-Fi console the Access Points menu opens
+ *   *Threshold    — CPU / RAM / temperature / port utilisation / VLAN traffic alert limits,
+ *                   read by the poller on every cycle
+ *   notifyAdminLogin — Telegram/email whenever any account signs in (name kept from when it was Admin-only)
  *
  *   telegram*     — real Telegram notifications for alerts and recoveries
  *   smtp* / email* — real email notifications over SMTP
@@ -46,6 +49,12 @@ settingsRouter.patch(
       snmpInterval: z.number().int().min(15, 'Polling any faster than 15 s floods the network').max(86400).optional(),
       pingTimeoutMs: z.number().int().min(200).max(60000).optional(),
       packetLossThreshold: z.number().int().min(0).max(100).optional(),
+      cpuThreshold: z.number().int().min(1).max(100).optional(),
+      ramThreshold: z.number().int().min(1).max(100).optional(),
+      tempThreshold: z.number().int().min(20).max(150).optional(),
+      portUtilThreshold: z.number().int().min(1).max(100).optional(),
+      vlanTrafficThresholdMbps: z.number().int().min(0).max(1_000_000).optional(),
+      notifyAdminLogin: z.boolean().optional(),
       // Empty string means "keep the stored token"; the UI never receives it back
       telegramBotToken: z.string().max(200).optional(),
       telegramChatId: z.string().max(100).optional(),
@@ -65,7 +74,6 @@ settingsRouter.patch(
       smtpPassword: z.string().max(200).optional(),
       emailFrom: z.string().trim().max(200).optional(),
       sessionTimeoutMinutes: z.number().int().min(1).max(1440).optional(),
-      ruckusOneUrl: z.string().trim().url('Enter a full URL, including https://').max(400).optional(),
       lastGlobalBackup: z.string().max(40).optional(),
     });
     const input = schema.parse(req.body);

@@ -4,7 +4,9 @@ import type {
   AlertNote,
   Backup,
   ClientSession,
+  ConfigTemplate,
   Device,
+  Floor,
   Port,
   Settings,
   Syslog,
@@ -12,6 +14,7 @@ import type {
   TopologyNode,
   User,
   Vlan,
+  VlanRule,
 } from '@prisma/client';
 
 /**
@@ -80,8 +83,102 @@ export const serializeDevice = (device: Device) => ({
   canWriteSnmp: device.snmpVersion === '3' || Boolean(device.snmpWriteCommunity),
   lastError: device.lastError ?? undefined,
   lastPolledAt: device.lastPolledAt ?? undefined,
+  // ICMP + SNMP outcome of the last cycle (ทก. 2.4.2.1-2)
+  statusReason: (device.statusReason ?? undefined) as DeviceStatusReason | undefined,
+  icmpAlive: device.icmpAlive ?? undefined,
+  snmpMs: device.snmpMs,
   // Community strings and the v3 auth/priv keys are credentials: never serialized
 });
+
+/** statusReason values the poller writes; mirrors DeviceStatusReason in src/types/index.ts. */
+export type DeviceStatusReason = 'ok' | 'thresholds' | 'icmp_timeout' | 'snmp_silent' | 'icmp_blocked';
+
+/** SNMP answered on the last cycle. null = not polled since statusReason existed. */
+const snmpAnswered = (reason: string | null): boolean | null =>
+  reason === null ? null : reason !== 'icmp_timeout' && reason !== 'snmp_silent';
+
+/**
+ * What a Viewer may see of a device (ทก. 2.3.6.2.3: Dashboard, Topology and the
+ * Online / Offline / Warning status only) plus what search and filter need
+ * (ทก. 2.3.10: name, IP, model, location, type).
+ *
+ * Left out on purpose, because they are the "deep detail" ทก. 2.3.6.2.1-2 reserves for
+ * Admin / Engineer: CPU, RAM, temperature, traffic, port counts, response times,
+ * lastError (it quotes SNMP errors), SNMP settings, config, firmware and MAC.
+ */
+export const serializeDeviceSummary = (device: Device, thresholds?: DeviceThresholds) => ({
+  id: device.id,
+  name: device.name,
+  ip: device.ip,
+  type: device.type,
+  vendor: device.vendor,
+  model: device.model,
+  location: device.location,
+  rack: device.rack,
+  status: device.status,
+  statusReason: (device.statusReason ?? undefined) as DeviceStatusReason | undefined,
+  uptime: device.uptime,
+  lastSeen: device.lastSeen,
+  lastPolledAt: device.lastPolledAt ?? undefined,
+  // The Dashboard splits Warning into CPU / Memory (ทก. 2.3.2.1), which every role sees.
+  // Over-or-not flags give it that without handing out the percentages.
+  overThreshold:
+    thresholds && snmpAnswered(device.statusReason ?? (device.status === 'offline' ? 'icmp_timeout' : 'ok'))
+      ? { cpu: device.cpu >= thresholds.cpuThreshold, ram: device.ram >= thresholds.ramThreshold }
+      : undefined,
+  /** Tells the UI the deep fields were withheld, not zero. */
+  restricted: true as const,
+});
+
+export interface DeviceThresholds {
+  cpuThreshold: number;
+  ramThreshold: number;
+}
+
+/** Full record for Admin / Engineer, the status-only summary for everyone else. */
+export const serializeDeviceForRole = (device: Device, role: string, thresholds?: DeviceThresholds) =>
+  role === 'Admin' || role === 'Engineer' ? serializeDevice(device) : serializeDeviceSummary(device, thresholds);
+
+/**
+ * GET /api/devices/:id/status: the result of the last cycle, read from the database.
+ * `lastError` and the ICMP / SNMP round-trip times only for Admin / Engineer: response
+ * times are device detail (ทก. 2.3.6.2.3), a Viewer gets the alive / ok flags.
+ */
+export const serializeDeviceStatus = (device: Device, role: string) => {
+  const snmpOk = snmpAnswered(device.statusReason);
+  if (role !== 'Admin' && role !== 'Engineer') {
+    return {
+      id: device.id,
+      name: device.name,
+      ip: device.ip,
+      status: device.status,
+      statusReason: (device.statusReason ?? null) as DeviceStatusReason | null,
+      icmp: { alive: device.icmpAlive ?? null },
+      snmp: { ok: snmpOk },
+      lastSeen: device.lastSeen,
+      lastPolledAt: device.lastPolledAt ?? null,
+      restricted: true as const,
+    };
+  }
+  return {
+    id: device.id,
+    name: device.name,
+    ip: device.ip,
+    status: device.status,
+    statusReason: (device.statusReason ?? null) as DeviceStatusReason | null,
+    icmp: {
+      alive: device.icmpAlive ?? null,
+      rttMs: device.icmpAlive ? device.pingMs : null,
+    },
+    snmp: {
+      ok: snmpOk,
+      rttMs: snmpOk ? device.snmpMs : null,
+    },
+    lastSeen: device.lastSeen,
+    lastPolledAt: device.lastPolledAt ?? null,
+    ...(role === 'Admin' || role === 'Engineer' ? { lastError: device.lastError ?? null } : {}),
+  };
+};
 
 export const serializePort = (port: Port) => ({
   id: port.portId,
@@ -101,6 +198,9 @@ export const serializePort = (port: Port) => ({
   connectedMac: port.connectedMac ?? undefined,
   adminUp: port.adminUp,
   portType: port.portType,
+  neighborName: port.neighborName ?? undefined,
+  neighborPort: port.neighborPort ?? undefined,
+  monitored: port.monitored,
 });
 
 export const serializeVlan = (vlan: Vlan) => ({
@@ -115,6 +215,26 @@ export const serializeVlan = (vlan: Vlan) => ({
   status: vlan.status,
   description: vlan.description,
   discovered: vlan.discovered,
+  floorId: vlan.floorId ?? undefined,
+  room: vlan.room,
+  purpose: vlan.purpose,
+  assignedBy: vlan.assignedBy,
+  ruleId: vlan.ruleId ?? undefined,
+});
+
+export const serializeVlanRule = (rule: VlanRule) => ({
+  id: rule.id,
+  name: rule.name,
+  sortOrder: rule.sortOrder,
+  vlanFrom: rule.vlanFrom ?? undefined,
+  vlanTo: rule.vlanTo ?? undefined,
+  subnetPrefix: rule.subnetPrefix,
+  nameContains: rule.nameContains,
+  floorId: rule.floorId ?? undefined,
+  room: rule.room,
+  purpose: rule.purpose,
+  createdAt: rule.createdAt,
+  updatedAt: rule.updatedAt,
 });
 
 export const serializeAccessPoint = (ap: AccessPoint) => {
@@ -145,8 +265,52 @@ export const serializeAccessPoint = (ap: AccessPoint) => {
     status: ap.status,
     model: ap.model,
     uptime: ap.uptime,
+    // Floor plan placement and the ping behind Up/Down
+    floorId: ap.floorId ?? undefined,
+    x: ap.x ?? undefined,
+    y: ap.y ?? undefined,
+    pingMs: ap.pingMs,
+    lastSeen: ap.lastSeen,
+    lastError: ap.lastError ?? undefined,
+    lastPolledAt: ap.lastPolledAt ?? undefined,
+    pollEnabled: ap.pollEnabled,
   };
 };
+
+/**
+ * AP as a given role may see it. Viewer keeps what the floor plan and Up/Down status need
+ * (ทก. 2.3.5.1.2, 2.3.6.2.3) and loses device detail: MAC, ping time, last error text,
+ * CPU, RAM and retry rate. `restricted: true` tells the UI they were withheld, not zero.
+ */
+export const serializeAccessPointForRole = (ap: AccessPoint, role: string) => {
+  const full = serializeAccessPoint(ap);
+  if (role === 'Admin' || role === 'Engineer') return full;
+  const { mac: _mac, pingMs: _pingMs, lastError: _lastError, cpu: _cpu, ram: _ram, retryRate: _retryRate, ...rest } = full;
+  return { ...rest, restricted: true as const };
+};
+
+/** Floor list entry. The plan image is fetched on its own (GET /floors/:id/image). */
+export const serializeFloor = (floor: Floor) => ({
+  id: floor.id,
+  building: floor.building,
+  name: floor.name,
+  sortOrder: floor.sortOrder,
+  hasImage: Boolean(floor.imageData),
+  updatedAt: floor.updatedAt,
+});
+
+export const serializeConfigTemplate = (template: ConfigTemplate) => ({
+  id: template.id,
+  name: template.name,
+  description: template.description,
+  deviceType: template.deviceType,
+  vendor: template.vendor,
+  format: template.format,
+  content: template.content,
+  createdBy: template.createdBy,
+  createdAt: template.createdAt,
+  updatedAt: template.updatedAt,
+});
 
 export const serializeClient = (client: ClientSession) => ({
   id: client.id,
@@ -189,6 +353,9 @@ export const serializeTopologyLink = (link: TopologyLink) => ({
   speed: link.speed,
   linkType: link.linkType,
   status: link.status,
+  sourcePort: link.sourcePort ?? undefined,
+  targetPort: link.targetPort ?? undefined,
+  discovered: link.discovered,
 });
 
 export const serializeAlert = (alert: Alert & { notes?: AlertNote[] }) => ({
@@ -198,6 +365,7 @@ export const serializeAlert = (alert: Alert & { notes?: AlertNote[] }) => ({
   deviceIp: alert.deviceIp,
   severity: alert.severity,
   category: alert.category,
+  subject: alert.subject ?? undefined,
   message: alert.message,
   categoryTh: alert.categoryTh ?? undefined,
   messageTh: alert.messageTh ?? undefined,
@@ -241,10 +409,34 @@ export const serializeBackup = (backup: Backup) => ({
   notes: backup.notes ?? undefined,
 });
 
+/**
+ * Settings as a Viewer may see them: only what Viewer pages read (Dashboard Warning split
+ * by CPU / Memory, Devices status colours, the refresh interval in NetworkDataContext).
+ * Notification targets (chat id, mailbox, SMTP host / user) stay with Admin / Engineer.
+ */
+export const serializeSettingsForRole = (settings: Settings, role: string) =>
+  role === 'Admin' || role === 'Engineer'
+    ? serializeSettings(settings)
+    : {
+        snmpInterval: settings.snmpInterval,
+        cpuThreshold: settings.cpuThreshold,
+        ramThreshold: settings.ramThreshold,
+        tempThreshold: settings.tempThreshold,
+        portUtilThreshold: settings.portUtilThreshold,
+        vlanTrafficThresholdMbps: settings.vlanTrafficThresholdMbps,
+        restricted: true as const,
+      };
+
 export const serializeSettings = (settings: Settings) => ({
   snmpInterval: settings.snmpInterval,
   pingTimeoutMs: settings.pingTimeoutMs,
   packetLossThreshold: settings.packetLossThreshold,
+  cpuThreshold: settings.cpuThreshold,
+  ramThreshold: settings.ramThreshold,
+  tempThreshold: settings.tempThreshold,
+  portUtilThreshold: settings.portUtilThreshold,
+  vlanTrafficThresholdMbps: settings.vlanTrafficThresholdMbps,
+  notifyAdminLogin: settings.notifyAdminLogin,
   // The bot token is a credential: whoever holds it controls the bot, so it stays
   // on the server. The UI shows whether one is stored and sends a new one to replace it.
   telegramBotTokenSet: Boolean(settings.telegramBotToken.trim()),
@@ -266,5 +458,4 @@ export const serializeSettings = (settings: Settings) => ({
   smtpPasswordSet: Boolean(settings.smtpPassword.trim()),
   sessionTimeoutMinutes: settings.sessionTimeoutMinutes,
   backupPolicy: { lastGlobalBackup: settings.lastGlobalBackup ?? undefined },
-  ruckusOneUrl: settings.ruckusOneUrl,
 });

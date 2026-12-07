@@ -10,6 +10,9 @@ import { nowTimestamp } from '../utils/time.js';
 import { serializeUser } from '../services/serialize.js';
 import { DEFAULT_PERMISSIONS } from '../services/permissions.js';
 import { writeLog } from '../services/logs.js';
+import { getSettings } from '../services/settings.js';
+import { notifySecurityEvent } from '../services/telegram.js';
+import { emailSecurityEvent } from '../services/email.js';
 
 export const authRouter = Router();
 
@@ -49,8 +52,18 @@ authRouter.post(
     // Same message for unknown account and wrong password, so the endpoint cannot be
     // used to enumerate which emails exist.
     const invalid = new HttpError(401, 'Invalid email/username or password', 'BAD_CREDENTIALS');
-    if (!user) throw invalid;
-    if (!(await bcrypt.compare(password, user.passwordHash))) throw invalid;
+    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+      // Event log only (ทก. 2.3.11.2.2); the response stays the same for both cases
+      await writeLog({
+        facility: 'AUTH',
+        severity: 'Warning',
+        host: 'NetMonitor-Core',
+        ip: req.ip ?? '',
+        tag: '%AUTH-4-LOGIN_FAILED',
+        message: `Failed sign-in for "${identifier.trim().slice(0, 80)}"`,
+      });
+      throw invalid;
+    }
     if (user.status !== 'Active') {
       throw new HttpError(403, 'This account has been suspended by an administrator', 'SUSPENDED');
     }
@@ -59,12 +72,31 @@ authRouter.post(
     const updated = await prisma.user.update({ where: { id: user.id }, data: { lastLogin } });
 
     await writeLog({
+      facility: 'AUTH',
       severity: 'Info',
       host: 'NetMonitor-Core',
       ip: req.ip ?? '',
       tag: '%AUTH-6-LOGIN',
       message: `${updated.name} (${updated.role}) signed in`,
     });
+
+    // ทก. 2.3.11.2.1: tell the team the moment an account is used. The ทก. names
+    // administrator accounts; the team chose to be told about every role.
+    // Fire and forget, so a slow Telegram or SMTP server never delays the sign-in.
+    // (The setting kept its original column name, notifyAdminLogin.)
+    if ((await getSettings()).notifyAdminLogin) {
+      const rows: Array<[string, string]> = [
+        ['บัญชี', `${updated.name} <${updated.email}>`],
+        ['สิทธิ์', updated.role],
+        ['IP ที่เข้าใช้', req.ip ?? '-'],
+        ['เบราว์เซอร์', String(req.headers['user-agent'] ?? '-').slice(0, 160)],
+        ['เวลา', lastLogin],
+      ];
+      // The heading names the role so an Admin sign-in stands out in the chat
+      const heading = `ผู้ใช้เข้าสู่ระบบ (${updated.role})`;
+      void notifySecurityEvent(heading, rows);
+      void emailSecurityEvent(heading, rows);
+    }
 
     res.json({
       token: generateToken({ sub: updated.id, role: updated.role, email: updated.email }),
@@ -151,6 +183,14 @@ authRouter.post(
     await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash: await bcrypt.hash(newPassword, BCRYPT_ROUNDS) },
+    });
+    await writeLog({
+      facility: 'AUTH',
+      severity: 'Notice',
+      host: 'NetMonitor-Core',
+      ip: req.ip ?? '',
+      tag: '%AUTH-5-PASSWORD_CHANGED',
+      message: `${user.name} (${user.role}) changed their password`,
     });
     res.json({ success: true });
   })

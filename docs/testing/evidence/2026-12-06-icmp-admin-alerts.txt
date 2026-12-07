@@ -1,0 +1,116 @@
+screenshot -> E:/pj/netmronitorV2/docs/testing/evidence/2026-12-06-icmp-admin-alerts.png
+=== /alerts ===
+NetMonitor
+NOC CORE
+icmp-blocked: 127.0.0.5
+[ออนไลน์ (Online)]
+·
+Ping (ICMP):
+—
+TH
+EN
+2
+N
+NetMonitor Administrator
+Admin
+โครงสร้างพื้นฐานหลัก
+แดชบอร์ดภาพรวม
+คลังอุปกรณ์เครือข่าย
+เมทริกซ์พอร์ตสวิตช์
+วิเคราะห์ทราฟฟิก VLAN
+จุดกระจายสัญญาณไร้สาย
+แผนผังเครือข่ายแบบโต้ตอบ
+แจ้งเตือนเหตุการณ์ผิดปกติ
+2
+บันทึกเหตุการณ์ (Syslog)
+สถิติการใช้งานแบนด์วิดท์
+จัดการผู้ใช้งานและสิทธิ์
+ตั้งค่าระบบ
+ระดับสิทธิ์ ผู้ดูแลระบบสูงสุด (Root Admin)
+สิทธิ์เต็มรูปแบบ: จัดการอุปกรณ์, RBAC, แผนผังโครงข่าย และตั้งค่าระบบ
+เดสก์แจ้งเตือนเหตุการณ์และภัยคุกคามในระบบ
+
+ติดตามเหตุการณ์ผิดปกติแบบเรียลไทม์ พร้อมบันทึกการตรวจสอบและประวัติการดำเนินการ
+
+ระดับความรุนแรง:
+ทุกระดับความรุนแรง
+วิกฤต (Critical)
+เตือนภัย (Warning)
+ข้อมูล (Info)
+สถานะ:
+ทุกสถานะ
+รอดำเนินการ
+รับทราบแล้ว
+แก้ไขแล้ว
+CRITICAL
+ติดต่ออุปกรณ์ไม่ได้
+(alt-a0e09e9da0)
+
+อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: No ICMP echo reply within 2500 ms, SNMP: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials))
+
+อุปกรณ์: icmp-dead (192.0.2.10)
+·
+2026-12-06 22:26:03
+รับทราบเหตุ (Acknowledge)
+WARNING
+Ping ได้แต่ SNMP ไม่ตอบ
+(alt-019c3f509a)
+
+อุปกรณ์ตอบ Ping (1 ms) แต่ SNMP ไม่ตอบ: No SNMP reply from 127.0.0.4:11699 within 2500 ms (device down, UDP blocked, or wrong community/credentials) ตรวจสอบ SNMP agent, community/ข้อมูล v3 และ ACL
+
+อุปกรณ์: icmp-dead (127.0.0.4)
+·
+2026-12-06 22:25:28
+รับทราบเหตุ (Acknowledge)
+CRITICAL
+ติดต่ออุปกรณ์ไม่ได้
+(alt-a2dff91052)
+
+อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: No ICMP echo reply within 2500 ms, SNMP: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials))
+
+อุปกรณ์: icmp-dead (192.0.2.10)
+·
+2026-12-06 22:24:52
+แก้ไขแล้ว
+ประวัติบันทึกหมายเหตุการตรวจสอบ (1)
+NetMonitor Collector (Admin)
+2026-12-06 22:25:28
+
+"Device answers ping again (1 ms), SNMP still silent"
+
+WARNING
+Ping ได้แต่ SNMP ไม่ตอบ
+(alt-b7541373d6)
+
+อุปกรณ์ตอบ Ping (1 ms) แต่ SNMP ไม่ตอบ: No SNMP reply from 127.0.0.3:11622 within 2500 ms (device down, UDP blocked, or wrong community/credentials) ตรวจสอบ SNMP agent, community/ข้อมูล v3 และ ACL
+
+อุปกรณ์: icmp-silent (127.0.0.3)
+·
+2026-12-06 22:24:52
+แก้ไขแล้ว
+ประวัติบันทึกหมายเหตุการตรวจสอบ (1)
+NetMonitor Collector (Admin)
+2026-12-06 22:25:19
+
+"Device answered SNMP again (uptime 148d 00h 00m)"
+
+แจ้งเตือนใหม่: icmp-dead
+
+อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: No ICMP echo reply within 2500 ms, SNMP: No SNMP reply from 192.0.2.10:161 within 2500 ms (device down, UDP blocked, or wrong community/credentials))
+
+ดูการแจ้งเตือนทั้งหมด →
+เปิดการแจ้งเตือนบนเดสก์ท็อป
+แจ้งเตือนใหม่: icmp-dead
+
+อุปกรณ์ตอบ Ping (1 ms) แต่ SNMP ไม่ตอบ: No SNMP reply from 127.0.0.4:11699 within 2500 ms (device down, UDP blocked, or wrong community/credentials) ตรวจสอบ SNMP agent, community/ข้อมูล v3 และ ACL
+
+ดูการแจ้งเตือนทั้งหมด →
+เปิดการแจ้งเตือนบนเดสก์ท็อป
+450
+
+=== <select> options on this page ===
+[ทุกระดับความรุนแรง] <- ทุกระดับความรุนแรง | วิกฤต (Critical) | เตือนภัย (Warning) | ข้อมูล (Info)
+[ทุกสถานะ] <- ทุกสถานะ | รอดำเนินการ | รับทราบแล้ว | แก้ไขแล้ว
+
+=== buttons ===
+TH / EN / 2 / N NetMonitor Administrator Admin / รับทราบเหตุ (Acknowledge) / รับทราบเหตุ (Acknowledge) / ดูการแจ้งเตือนทั้งหมด → / เปิดการแจ้งเตือนบนเดสก์ท็อป / ดูการแจ้งเตือนทั้งหมด → / เปิดการแจ้งเตือนบนเดสก์ท็อป

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { User, Role, UserPermissions } from '../types';
-import { ApiError, api, setAuthToken, setUnauthorizedHandler } from '../services/api';
+import { ApiError, SessionEndReason, api, setAuthToken, setUnauthorizedHandler } from '../services/api';
 
 /**
  * Authentication against the collector.
@@ -13,6 +13,12 @@ interface AuthResult {
   success: boolean;
   error?: string;
 }
+
+/** Reasons that sign the user out; a role change only refreshes the account. */
+export type SessionEndedReason = Exclude<SessionEndReason, 'role_changed'>;
+
+/** Outcome of re-reading the signed-in account from `/api/auth/me`. */
+export type SessionCheck = 'ok' | 'ended' | 'unreachable';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -30,6 +36,15 @@ interface AuthContextType {
   resetPassword: (email: string, otp: string, newPass: string) => Promise<AuthResult>;
   changePassword: (currentPass: string, newPass: string) => Promise<AuthResult>;
   logout: () => void;
+  /**
+   * Re-read the signed-in account from the server (role, permissions, status).
+   * A deleted (401) or suspended (403) account is signed out here.
+   */
+  refreshCurrentUser: () => Promise<SessionCheck>;
+  /** Sign out because the server ended the session, and tell Login why. */
+  endSession: (reason: SessionEndedReason) => void;
+  /** Why the last session was ended by the server; shown once on the Login page. */
+  sessionEndReason: SessionEndedReason | null;
   refreshUsers: () => Promise<void>;
   updateUserPermissions: (userId: string, perms: Partial<UserPermissions>) => Promise<AuthResult>;
   updateUserRole: (userId: string, role: Role) => Promise<AuthResult>;
@@ -60,6 +75,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [users, setUsers] = useState<User[]>([]);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [activeOtpData, setActiveOtpData] = useState<{ email: string; otp: string; expiresAt: number } | null>(null);
+  const [sessionEndReason, setSessionEndReason] = useState<SessionEndedReason | null>(null);
 
   // "Remember me" puts the token in localStorage (survives the browser closing);
   // otherwise it lives in sessionStorage, so the tab closing ends the session.
@@ -143,6 +159,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (emailOrUser: string, pass: string, remember = false): Promise<AuthResult> => {
     try {
       const { token, user } = await api.auth.login(emailOrUser, pass);
+      setSessionEndReason(null);
       persistToken(token, remember);
       setCurrentUser(user);
       if (user.role === 'Admin') void refreshUsers();
@@ -161,6 +178,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const { token, user, assignedRole } = await api.auth.register(name, email, pass, department);
       // A fresh registration is a deliberate sign-in, but not a "remember me"
+      setSessionEndReason(null);
       persistToken(token, false);
       setCurrentUser(user);
       if (user.role === 'Admin') void refreshUsers();
@@ -202,8 +220,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = (): void => {
+    setSessionEndReason(null);
     clearSession();
   };
+
+  const endSession = useCallback(
+    (reason: SessionEndedReason): void => {
+      setSessionEndReason(reason);
+      clearSession();
+    },
+    [clearSession]
+  );
+
+  const refreshCurrentUser = useCallback(async (): Promise<SessionCheck> => {
+    try {
+      const { user } = await api.auth.me();
+      setCurrentUser(user);
+      if (user.role === 'Admin') void refreshUsers();
+      else setUsers([]);
+      return 'ok';
+    } catch (error) {
+      if (!(error instanceof ApiError)) return 'unreachable';
+      // Codes from server/src/middleware/auth.ts; any other 401 (expired token) has
+      // already been signed out by the API client's 401 handler, without a reason
+      if (error.code === 'NO_USER') {
+        endSession('account_deleted');
+        return 'ended';
+      }
+      if (error.code === 'SUSPENDED') {
+        endSession('account_suspended');
+        return 'ended';
+      }
+      if (error.status === 401) return 'ended';
+      return 'unreachable';
+    }
+  }, [endSession, refreshUsers]);
 
   // ---------------------------------------------------------------- user administration
 
@@ -291,6 +342,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resetPassword,
         changePassword,
         logout,
+        refreshCurrentUser,
+        endSession,
+        sessionEndReason,
         refreshUsers,
         updateUserPermissions,
         updateUserRole,
