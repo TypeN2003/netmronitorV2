@@ -31,7 +31,21 @@ export const probeAccessPoint = async (ip: string, timeoutMs: number): Promise<A
  * Same rule as devices: only the transition from up to down alerts, so an AP that was
  * added with a wrong IP and never answered does not fire a Warning.
  */
-export const applyProbe = async (ap: AccessPoint, probe: ApProbeResult): Promise<AccessPoint> => {
+export interface ApplyProbeOptions {
+  /**
+   * NetMonitor itself has lost the network (every device failed this cycle): store the
+   * status, but leave the alert to the single "Monitoring Path Lost" one and report the
+   * AP through onSuppressed so it is alerted if it is still down once contact returns.
+   */
+  quiet?: boolean;
+  onSuppressed?: (apId: string) => void;
+}
+
+export const applyProbe = async (
+  ap: AccessPoint,
+  probe: ApProbeResult,
+  options: ApplyProbeOptions = {}
+): Promise<AccessPoint> => {
   const at = nowTimestamp();
   const updated = await prisma.accessPoint.update({
     where: { id: ap.id },
@@ -45,7 +59,9 @@ export const applyProbe = async (ap: AccessPoint, probe: ApProbeResult): Promise
   });
 
   const logs: LogInput[] = [];
-  if (!probe.up && ap.status === 'online') {
+  if (!probe.up && ap.status === 'online' && options.quiet) {
+    options.onSuppressed?.(ap.id);
+  } else if (!probe.up && ap.status === 'online') {
     await raiseAlert({
       deviceName: ap.name,
       deviceIp: ap.ip,
@@ -78,11 +94,11 @@ export const applyProbe = async (ap: AccessPoint, probe: ApProbeResult): Promise
 };
 
 /** Ping every enabled AP, a few at a time. Runs at the end of each full poll cycle. */
-export const pollAccessPoints = async (timeoutMs: number): Promise<void> => {
+export const pollAccessPoints = async (timeoutMs: number, options: ApplyProbeOptions = {}): Promise<void> => {
   const queue = await prisma.accessPoint.findMany({ where: { pollEnabled: true } });
   const workers = Array.from({ length: Math.min(env.snmp.concurrency * 2, queue.length) }, async () => {
     for (let ap = queue.shift(); ap; ap = queue.shift()) {
-      await applyProbe(ap, await probeAccessPoint(ap.ip, timeoutMs));
+      await applyProbe(ap, await probeAccessPoint(ap.ip, timeoutMs), options);
     }
   });
   await Promise.all(workers);

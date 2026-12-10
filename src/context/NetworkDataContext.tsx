@@ -140,6 +140,11 @@ interface NetworkDataContextType {
     notes?: string,
     configContent?: string
   ) => Promise<ActionResult & { backup?: ConfigBackup }>;
+  /** Reads `show running-config` over SSH and archives it (ทก. 2.3.8.2) */
+  pullBackupOverSsh: (
+    deviceId: string,
+    versionTag?: string
+  ) => Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean }>;
   deleteBackup: (backupId: string) => Promise<ActionResult>;
   restoreBackup: (backupId: string) => Promise<ActionResult & { message?: string }>;
   runGlobalBackup: (onProgress?: (percent: number, currentDevice: string) => void) => Promise<ActionResult>;
@@ -514,6 +519,21 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setBackups(prev => [backup, ...prev]);
       void refetchAlerts();
       return { success: true, backup };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
+  const pullBackupOverSsh = async (
+    deviceId: string,
+    versionTag?: string
+  ): Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean }> => {
+    try {
+      const { unchanged, ...backup } = await api.backups.pull({ deviceId, versionTag });
+      setBackups(prev => [backup, ...prev]);
+      // The pulled text becomes the device's current config, and the host key may now be recorded
+      await refetchDevices();
+      return { success: true, backup, unchanged };
     } catch (error) {
       return { success: false, error: describe(error) };
     }
@@ -1012,6 +1032,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         provisionDeviceFromConfig,
         pollDeviceNow,
         createBackup,
+        pullBackupOverSsh,
         deleteBackup,
         restoreBackup,
         runGlobalBackup,

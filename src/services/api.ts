@@ -217,6 +217,12 @@ export interface DeviceInput {
   snmpV3PrivProtocol?: 'des' | 'aes' | 'aes256b' | 'aes256r';
   snmpV3PrivKey?: string;
   snmpV3Context?: string;
+  // SSH login for config pulls (ทก. 2.3.8.2); empty password / enable secret = keep stored
+  sshUsername?: string;
+  sshPassword?: string;
+  sshPort?: number;
+  sshEnableSecret?: string;
+  sshHostKeyReset?: boolean;
 }
 
 export type SnmpCredentials = Pick<
@@ -465,6 +471,9 @@ export const api = {
       notes?: string;
       configContent?: string;
     }) => request<ConfigBackup>('/backups', { method: 'POST', body: input }),
+    /** Reads `show running-config` from the device over SSH and archives it */
+    pull: (input: { deviceId: string; versionTag?: string; notes?: string }) =>
+      request<ConfigBackup & { unchanged: boolean }>('/backups/pull', { method: 'POST', body: input }),
     restore: (id: string) =>
       request<{ success: true; appliedToDevice: boolean; message: string }>(`/backups/${id}/restore`, {
         method: 'POST',

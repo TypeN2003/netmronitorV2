@@ -1,0 +1,26 @@
+! =====================================================================
+! NetMonitor physical lab - AP-2802-01
+! Cisco Aironet AIR-AP2802I-S-K9 (lightweight / CAPWAP)
+! Plugged into AccF1-PoE Fa0/1 (access VLAN 30, PoE)
+! NetMonitor pings this AP at: 10.10.30.10 (AP page = ICMP only)
+!
+! These are EXEC commands typed on the AP console (not "configure terminal").
+! Default login on an AP that has never joined a controller: Cisco / Cisco
+! (enable password: Cisco)
+! =====================================================================
+
+! ---- Option A: fixed IP set on the AP itself (Wave 2 / AP-COS syntax) ----
+capwap ap hostname AP-2802-01
+capwap ap ip 10.10.30.10 255.255.255.0 10.10.30.1
+! verify:
+show capwap ip config
+show ip interface brief
+
+! ---- Option B: leave the AP on DHCP and reserve the address on CSW1 instead ----
+! (paste on CSW1 under "configure terminal"; check the AP's real client-id first
+!  with "show ip dhcp binding" on CSW1, the label MAC 70B3.177C.3644 may differ)
+!
+! ip dhcp pool AP-2802-01
+!  host 10.10.30.10 255.255.255.0
+!  client-identifier 0170.b317.7c36.44
+!  default-router 10.10.30.1

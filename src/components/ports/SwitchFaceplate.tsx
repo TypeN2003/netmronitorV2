@@ -24,7 +24,104 @@ const BLOCK = 6;
 /** The number printed above a jack: the last number of the interface name (Gi1/0/7 -> 7). */
 const jackNumber = (port: PortInfo): string => /(\d+)\s*$/.exec(port.name)?.[1] ?? String(port.id);
 
-const isUplink = (port: PortInfo) => port.portType !== 'RJ45';
+/**
+ * Splits an interface name into its kind, module path and jack number:
+ * GigabitEthernet1/0/7 -> { kind: 'gi', bank: '1/0', jack: 7 }.
+ * The jack number alone is not unique on a modular switch (Gi1/0/2 and Gi1/1/2 are
+ * both "2"), so ports are grouped by kind + bank before they are placed.
+ */
+const parseName = (port: PortInfo): { kind: string; bank: string; jack: number } | null => {
+  const m = /^([A-Za-z-]+?)\s*(\d+(?:\/\d+)*)$/.exec(port.name.trim());
+  if (!m) return null;
+  const parts = m[2].split('/').map(Number);
+  return { kind: m[1].slice(0, 2).toLowerCase(), bank: parts.slice(0, -1).join('/'), jack: parts[parts.length - 1] };
+};
+
+/** GigabitEthernet1/1/1 -> Gi1/1/1, for labels under cages and side jacks. */
+const shortName = (name: string): string => {
+  const m = /^([A-Za-z-]+?)\s*(\d+(?:\/\d+)*)$/.exec(name.trim());
+  return m ? `${m[1].slice(0, 2)}${m[2]}` : name;
+};
+
+const linked = (port: PortInfo) => port.adminUp && port.status !== 'down';
+const SPEED_RANK: Record<PortInfo['portType'], number> = { RJ45: 0, SFP: 1, 'SFP+': 2, QSFP: 3 };
+
+interface Layout {
+  /** The front copper jacks, each with its 1-based position in the grid. */
+  front: Array<{ port: PortInfo; pos: number }>;
+  /** SFP cages, one per physical cage. */
+  cages: PortInfo[];
+  /** Copper ports outside the main grid: MGMT, a second stack member, dual-purpose uplinks. */
+  extraCopper: PortInfo[];
+  /** Interfaces that share a cage with a shown one (Gi1/1/1 and Te1/1/1), by shown port id. */
+  aliases: Map<number, string[]>;
+}
+
+/**
+ * Decides where every port goes. Nothing is ever dropped: a port that does not fit the
+ * main grid ends up in one of the side modules.
+ */
+const layoutPorts = (ports: PortInfo[]): Layout => {
+  const groups = new Map<string, Array<{ port: PortInfo; jack: number }>>();
+  const extraCopper: PortInfo[] = [];
+  for (const port of ports) {
+    if (port.portType !== 'RJ45') continue;
+    const parsed = parseName(port);
+    if (!parsed) {
+      extraCopper.push(port);
+      continue;
+    }
+    const key = `${parsed.kind}|${parsed.bank}`;
+    groups.set(key, [...(groups.get(key) ?? []), { port, jack: parsed.jack }]);
+  }
+
+  // The largest copper group is the front panel (Gi1/0/1-24, Fa0/1-48, Gi0/0-2)
+  const sorted = [...groups.values()].sort((a, b) => b.length - a.length);
+  const main = sorted[0] ?? [];
+  sorted.slice(1).forEach(g => extraCopper.push(...g.map(e => e.port)));
+  const minJack = main.length ? Math.min(...main.map(e => e.jack)) : 1;
+  const taken = new Set<number>();
+  const front: Layout['front'] = [];
+  for (const { port, jack } of [...main].sort((a, b) => a.jack - b.jack)) {
+    const pos = jack - minJack + 1;
+    if (taken.has(pos)) extraCopper.push(port);
+    else {
+      taken.add(pos);
+      front.push({ port, pos });
+    }
+  }
+
+  // Cages: IOS lists one cage as several interfaces (Gi1/1/1 and Te1/1/1 on a 3850).
+  // Show one per bank/jack, the one carrying the link first, else the faster one.
+  const byCage = new Map<string, PortInfo[]>();
+  ports
+    .filter(p => p.portType !== 'RJ45')
+    .forEach(p => {
+      const parsed = parseName(p);
+      const key = parsed ? `${parsed.bank}/${parsed.jack}` : `id:${p.id}`;
+      byCage.set(key, [...(byCage.get(key) ?? []), p]);
+    });
+  const cages: PortInfo[] = [];
+  const aliases = new Map<number, string[]>();
+  for (const twins of byCage.values()) {
+    const [shown, ...rest] = [...twins].sort(
+      (a, b) =>
+        Number(linked(b)) - Number(linked(a)) ||
+        Number(b.adminUp) - Number(a.adminUp) ||
+        SPEED_RANK[b.portType] - SPEED_RANK[a.portType] ||
+        a.id - b.id
+    );
+    cages.push(shown);
+    if (rest.length) aliases.set(shown.id, rest.map(p => p.name));
+  }
+  const slot = (p: PortInfo) => {
+    const parsed = parseName(p);
+    return parsed ? `${parsed.bank}/${parsed.jack}` : p.name;
+  };
+  cages.sort((a, b) => slot(a).localeCompare(slot(b), undefined, { numeric: true }));
+
+  return { front, cages, extraCopper, aliases };
+};
 const isUp = (port: PortInfo) => port.adminUp && port.status !== 'down';
 const hasTraffic = (port: PortInfo) => isUp(port) && port.inTrafficMbps + port.outTrafficMbps > 0;
 
@@ -58,21 +155,18 @@ const EmptyJack: React.FC<{ row: 'top' | 'bottom' }> = ({ row }) => (
 
 export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports, selectedPortId, onSelect }) => {
   const { t } = useLanguage();
-  const copper = ports.filter(p => !isUplink(p));
-  const uplinks = ports.filter(isUplink);
+  const { front, cages, extraCopper, aliases } = layoutPorts(ports);
+  const copper = front.map(f => f.port);
 
-  // Columns by jack number, as on the chassis: odd on top, the next even underneath
+  // Columns by grid position, as on the chassis: odd on top, the next even underneath
   // (1 over 2, 3 over 4 ...), three columns to a block. A missing number leaves a gap
   // instead of shifting every port after it to the wrong row.
   const columns = new Map<number, { top?: PortInfo; bottom?: PortInfo }>();
-  copper.forEach((port, i) => {
-    const parsed = Number(jackNumber(port));
-    const n = Number.isFinite(parsed) && parsed > 0 ? parsed : i + 1;
-    const key = Math.ceil(n / 2);
+  front.forEach(({ port, pos }) => {
+    const key = Math.ceil(pos / 2);
     const column = columns.get(key) ?? {};
-    if (n % 2 === 1 && !column.top) column.top = port;
-    else if (!column.bottom) column.bottom = port;
-    else column.top = column.top ?? port;
+    if (pos % 2 === 1) column.top = port;
+    else column.bottom = port;
     columns.set(key, column);
   });
   const orderedColumns = [...columns.entries()].sort((a, b) => a[0] - b[0]);
@@ -112,7 +206,8 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
 
   const tooltip = (port: PortInfo) =>
     `${port.name} · ${port.adminUp ? port.status.toUpperCase() : 'ADMIN DOWN'} · VLAN ${port.vlan}` +
-    (isUp(port) ? ` · ${port.speed}` : '');
+    (isUp(port) ? ` · ${port.speed}` : '') +
+    (aliases.has(port.id) ? ` · = ${aliases.get(port.id)!.join(', ')}` : '');
 
   const ring = (port: PortInfo) =>
     selectedPortId === port.id
@@ -120,7 +215,7 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
       : 'hover:ring-2 hover:ring-sky-300/70 hover:ring-offset-1 hover:ring-offset-slate-200 dark:hover:ring-offset-slate-700';
 
   /** One RJ45 jack with its number above (top row) or below (bottom row). */
-  const jack = (port: PortInfo, row: 'top' | 'bottom') => {
+  const jack = (port: PortInfo, row: 'top' | 'bottom', label: string = jackNumber(port)) => {
     const shut = !port.adminUp;
     const number = (
       <span
@@ -128,7 +223,7 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
           selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
         }`}
       >
-        {jackNumber(port)}
+        {label}
       </span>
     );
     return (
@@ -185,6 +280,13 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
             </span>
           )}
         </span>
+        <span
+          className={`text-[10px] font-mono font-semibold leading-none ${
+            selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
+          }`}
+        >
+          {shortName(port.name)}
+        </span>
       </button>
     );
   };
@@ -200,7 +302,7 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
             </div>
             <div className="text-[10px] font-mono tracking-[0.15em] text-slate-500 dark:text-slate-300">
               {copper.length} PORT {copperSpeedName(copper)}
-              {uplinks.length > 0 && ` · ${uplinks.length} UPLINK`}
+              {cages.length > 0 && ` · ${cages.length} UPLINK`}
             </div>
           </div>
           <div className="flex items-center gap-3.5">
@@ -238,20 +340,31 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
             <div>LINK / ACT</div>
             <div>{copper.some(p => p.duplex === 'Full') ? 'FULL DUPLEX' : 'AUTO'}</div>
           </div>
-          {uplinks.length > 0 && (
-            // Its own framed module, like the uplink section on the chassis
-            <div className="rounded-md border-2 border-sky-300/70 dark:border-sky-700/70 bg-slate-300/50 dark:bg-slate-800/60 px-3 pt-2 pb-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]">
-              <div className="mb-2 flex items-center justify-between gap-4">
-                <span className="text-[10px] font-mono font-bold tracking-[0.15em] text-sky-700 dark:text-sky-300">
-                  {t('faceplateUplinks')}
-                </span>
-                <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
-                  {[...new Set(uplinks.map(p => p.portType))].join(' / ')}
-                </span>
+          <div className="flex items-end gap-4">
+            {extraCopper.length > 0 && (
+              // Management port, a second stack member's ports, dual-purpose copper uplinks
+              <div className="rounded-md border border-slate-300 dark:border-slate-500 bg-slate-200/70 dark:bg-slate-700/60 px-3 pt-2 pb-2 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]">
+                <div className="mb-2 text-[10px] font-mono font-bold tracking-[0.15em] text-slate-600 dark:text-slate-300">
+                  {t('faceplateOtherPorts')}
+                </div>
+                <div className="flex gap-2">{extraCopper.map(p => jack(p, 'bottom', shortName(p.name)))}</div>
               </div>
-              <div className="flex gap-3">{uplinks.map(p => cage(p))}</div>
-            </div>
-          )}
+            )}
+            {cages.length > 0 && (
+              // Its own framed module, like the uplink section on the chassis
+              <div className="rounded-md border-2 border-sky-300/70 dark:border-sky-700/70 bg-slate-300/50 dark:bg-slate-800/60 px-3 pt-2 pb-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]">
+                <div className="mb-2 flex items-center justify-between gap-4">
+                  <span className="text-[10px] font-mono font-bold tracking-[0.15em] text-sky-700 dark:text-sky-300">
+                    {t('faceplateUplinks')}
+                  </span>
+                  <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                    {[...new Set(cages.map(p => p.portType))].join(' / ')}
+                  </span>
+                </div>
+                <div className="flex gap-3">{cages.map(p => cage(p))}</div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -105,6 +105,14 @@ const portStateFor = (
   return { status: 'up', fault: null };
 };
 
+/**
+ * Whether a stored port row had carrier. "error" covers both a link that is up with CRC
+ * errors and an err-disabled port, which has no link at all. Counting err-disabled as up
+ * logged "port down" again on every cycle and inflated portsUp.
+ */
+const hadLink = (port: { status: string; fault: string | null }): boolean =>
+  port.status === 'up' || port.status === 'warning' || (port.status === 'error' && port.fault !== 'errdisable');
+
 // ---------------------------------------------------------------- per-device persistence
 
 interface PortRate {
@@ -157,7 +165,7 @@ const persistPorts = async (
     const errorDelta = counterDelta(iface.errorTotal, previous?.lastErrorTotal);
     const { status, fault } = portStateFor(iface, fcsDelta, errorDelta);
 
-    if (status !== 'down') portsUp += 1;
+    if (hadLink({ status, fault })) portsUp += 1;
     trafficIn += inMbps;
     trafficOut += outMbps;
     if (elapsedSeconds > 0) rates.push({ name: iface.name, speedMbps: iface.speedMbps, inMbps, outMbps });
@@ -200,7 +208,7 @@ const persistPorts = async (
     );
   }
 
-  // One transaction per device: SQLite allows one writer, and ~28 parallel upserts per device
+  // One transaction per device: ~28 parallel upserts per device
   // times several devices polled at once ran Prisma out of connections ("Socket timeout")
   await prisma.$transaction(operations);
 
@@ -266,13 +274,13 @@ const refreshVlanRollups = async (settings: Settings): Promise<void> => {
         OR: [{ statusReason: null }, { statusReason: { notIn: ['icmp_timeout', 'snmp_silent'] } }],
       },
     },
-    select: { vlan: true, status: true, inTrafficMbps: true, outTrafficMbps: true },
+    select: { vlan: true, status: true, fault: true, inTrafficMbps: true, outTrafficMbps: true },
   });
 
   const stats = new Map<number, { active: number; traffic: number }>();
   for (const port of ports) {
     const entry = stats.get(port.vlan) ?? { active: 0, traffic: 0 };
-    if (port.status === 'up' || port.status === 'warning') entry.active += 1;
+    if (hadLink(port)) entry.active += 1;
     entry.traffic += port.inTrafficMbps + port.outTrafficMbps;
     stats.set(port.vlan, entry);
   }
@@ -379,12 +387,137 @@ const linkedPortNames = async (deviceId: string): Promise<Set<string>> => {
  */
 const pendingUnreachable = new Map<string, number>();
 
+/**
+ * Set while NetMonitor cannot reach any device (ทก. 2.3.11).
+ *
+ * When every device fails ping and SNMP in one cycle, the cause is almost always on
+ * NetMonitor's side: its NIC went down, its IP changed (seen on the lab on 2026-12-09,
+ * 7 Critical alerts at once), or the core switch it sits behind died. Paging once per
+ * device says the same thing N times and buries the cause, so:
+ *  - one Critical "Monitoring Path Lost" alert is raised instead,
+ *  - device / AP statuses are still stored as Offline (the screen stays truthful),
+ *  - each device whose own alert was held back is remembered here, and alerted on its
+ *    own if it is still down in the cycle where contact returns (raiseHeldBackAlerts),
+ *    so a real outage that happened meanwhile is not lost.
+ * In memory, like pendingUnreachable: a restart during an outage starts fresh.
+ */
+let monitoringLost: { since: string; devices: Set<string>; aps: Set<string>; ended: boolean } | null = null;
+
+const MONITORING_HOST = 'NetMonitor-Core';
+
+const updateMonitoringPath = async (
+  probes: Array<{ result: PollResult; icmp: PingResult }>,
+  at: string
+): Promise<void> => {
+  // Two devices minimum: with one, "all failed" is just that device being down
+  const allFailed = probes.length >= 2 && probes.every(p => !p.icmp.alive && !p.result.reachable);
+
+  if (allFailed && !monitoringLost) {
+    monitoringLost = { since: at, devices: new Set(), aps: new Set(), ended: false };
+    await raiseAlert({
+      deviceName: MONITORING_HOST,
+      deviceIp: '-',
+      severity: 'critical',
+      category: ALERT_CATEGORY.monitoringLost,
+      message:
+        `NetMonitor reached none of its ${probes.length} devices (ping and SNMP) in the same cycle. ` +
+        `Its own network link, its IP address, or the switch it connects through is the likely cause. ` +
+        `Per-device alerts are held back until contact returns.`,
+      messageTh:
+        `NetMonitor ติดต่ออุปกรณ์ไม่ได้ทั้ง ${probes.length} ตัวในรอบเดียวกัน (ทั้ง Ping และ SNMP) ` +
+        `สาเหตุน่าจะอยู่ที่การ์ดเครือข่าย/IP ของเครื่อง NetMonitor หรือสวิตช์ที่เครื่องต่ออยู่ ` +
+        `ระบบจะยังไม่แจ้งรายอุปกรณ์จนกว่าจะติดต่อได้อีกครั้ง`,
+    });
+    await writeLog({
+      severity: 'Critical',
+      host: MONITORING_HOST,
+      ip: '-',
+      tag: '%NETMON-2-MONITORING_LOST',
+      message: `No device answered ping or SNMP this cycle (${probes.length} polled); per-device alerts held back`,
+    });
+  } else if (!allFailed && monitoringLost) {
+    monitoringLost.ended = true;
+  }
+};
+
+/** Contact is back: close the single alert, then alert anything that is still down. */
+const raiseHeldBackAlerts = async (): Promise<void> => {
+  if (!monitoringLost?.ended) return;
+  const { since, devices, aps } = monitoringLost;
+  monitoringLost = null;
+
+  await autoResolveAlerts(MONITORING_HOST, ALERT_CATEGORY.monitoringLost, `Devices answering again (lost since ${since})`);
+
+  const stillDown = await prisma.device.findMany({
+    where: { id: { in: [...devices] }, status: 'offline' },
+    select: { name: true, ip: true },
+  });
+  for (const device of stillDown) {
+    await raiseUnreachable(device, `no echo reply (still down when NetMonitor regained contact, lost since ${since})`, undefined);
+  }
+
+  const apsDown = await prisma.accessPoint.findMany({
+    where: { id: { in: [...aps] }, status: 'offline' },
+    select: { name: true, ip: true },
+  });
+  for (const ap of apsDown) {
+    await raiseAlert({
+      deviceName: ap.name,
+      deviceIp: ap.ip,
+      severity: 'warning',
+      category: ALERT_CATEGORY.apDown,
+      message: `Access point still not answering ping after NetMonitor regained contact (lost since ${since})`,
+      messageTh: `จุดกระจายสัญญาณ ${ap.name} ยังไม่ตอบ ping หลัง NetMonitor ติดต่อเครือข่ายได้อีกครั้ง (หลุดตั้งแต่ ${since})`,
+    });
+  }
+
+  await writeLog({
+    severity: 'Notice',
+    host: MONITORING_HOST,
+    ip: '-',
+    tag: '%NETMON-5-MONITORING_RESTORED',
+    message:
+      `Devices answering again (lost since ${since}); ` +
+      `${stillDown.length} device(s) and ${apsDown.length} AP(s) still down were alerted individually`,
+  });
+};
+
+/** Critical "Device Unreachable" + its event-log line (ทก. 2.3.11.1.1). */
+const raiseUnreachable = async (
+  device: Pick<Device, 'name' | 'ip'>,
+  pingError: string | undefined,
+  snmpError: string | undefined
+): Promise<void> => {
+  await raiseAlert({
+    deviceName: device.name,
+    deviceIp: device.ip,
+    severity: 'critical',
+    category: ALERT_CATEGORY.unreachable,
+    message: `No answer to ICMP ping or SNMP. Ping: ${pingError ?? 'timeout'}. SNMP: ${snmpError ?? 'no reply'}`,
+    messageTh: `อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: ${pingError ?? 'หมดเวลา'}, SNMP: ${snmpError ?? 'ไม่ตอบ'})`,
+  });
+  await writeLog({
+    severity: 'Critical',
+    host: device.name,
+    ip: device.ip,
+    tag: '%NETMON-2-DEVICE_UNREACHABLE',
+    message: `Device stopped answering ping and SNMP: ${pingError ?? 'timeout'} / ${snmpError ?? 'no reply'}`,
+  });
+};
+
+interface ApplyOptions {
+  /** See executeCycle: every device failed, so per-device Unreachable alerts are held back */
+  quiet?: boolean;
+  onSuppressed?: (deviceId: string) => void;
+}
+
 const applyResult = async (
   device: Device,
   result: PollResult,
   icmp: PingResult,
   pollTimestamp: string,
-  settings: Settings
+  settings: Settings,
+  options: ApplyOptions = {}
 ): Promise<{ ok: boolean; error?: string; responseMs: number }> => {
   // A sub-0.05 ms echo (loopback, same LAN) would round to 0, which elsewhere means
   // "no ping"; an answered echo is never shown as 0 ms
@@ -430,7 +563,7 @@ const applyResult = async (
     // Nothing was read, so no rate can be computed: zero the per-port rates so VLAN and
     // top-port totals do not keep counting old traffic. Port *status* is left as the last
     // value actually read over SNMP. Writing "down" here would make the cycle where SNMP
-    // comes back see every port as down -> up (a burst of fake %LINK-3-UPDOWN up entries)
+    // comes back see every port as down -> up (a burst of fake %NETMON-5-PORT_UP entries)
     // and lose a real link-down that happened meanwhile (wasUp = false, no Port Down
     // alert). lastPolledAt on the port stays old, which is how the UI can tell it is stale;
     // refreshVlanRollups() skips ports of devices that did not answer SNMP.
@@ -466,22 +599,12 @@ const applyResult = async (
           shouldAlert = true;
         }
       }
-      if (shouldAlert) {
-        await raiseAlert({
-          deviceName: device.name,
-          deviceIp: device.ip,
-          severity: 'critical',
-          category: ALERT_CATEGORY.unreachable,
-          message: `No answer to ICMP ping or SNMP. Ping: ${icmp.error ?? 'timeout'}. SNMP: ${result.error}`,
-          messageTh: `อุปกรณ์ไม่ตอบทั้ง Ping และ SNMP (Ping: ${icmp.error ?? 'หมดเวลา'}, SNMP: ${result.error})`,
-        });
-        await writeLog({
-          severity: 'Critical',
-          host: device.name,
-          ip: device.ip,
-          tag: '%NETMON-2-DEVICE_UNREACHABLE',
-          message: `Device stopped answering ping and SNMP: ${icmp.error ?? 'timeout'} / ${result.error}`,
-        });
+      if (shouldAlert && options.quiet) {
+        // NetMonitor lost every device at once: covered by the single "Monitoring Path Lost"
+        // alert. Remembered so it is alerted on its own if still down when contact returns.
+        options.onSuppressed?.(device.id);
+      } else if (shouldAlert) {
+        await raiseUnreachable(device, icmp.error, result.error);
       }
     } else {
       // Ping answers, SNMP does not
@@ -741,7 +864,7 @@ const applyResult = async (
     const before = previous.get(iface.ifIndex);
     if (before === undefined) continue;
     const after = iface.operUp && iface.adminUp ? 'up' : 'down';
-    const wasUp = before.status === 'up' || before.status === 'warning' || before.status === 'error';
+    const wasUp = hadLink(before);
     const watched =
       before.monitored ||
       Boolean(before.neighborName) ||
@@ -774,24 +897,27 @@ const applyResult = async (
       );
     }
 
+    // Tagged %NETMON-*, not the device's own %LINK-3-UPDOWN: devices now send that one
+    // themselves over syslog (ทก. 2.3.7.4). This entry is what SNMP saw at poll time, up to
+    // one interval later, and must not read as a second copy of the device's message.
     if (wasUp && after === 'down') {
       logs.push({
-        facility: 'LINK',
+        facility: 'NETMON',
         severity: 'Warning',
         host: device.name,
         ip: device.ip,
-        tag: '%LINK-3-UPDOWN',
-        message: `Interface ${iface.name}, changed state to down`,
+        tag: '%NETMON-4-PORT_DOWN',
+        message: `SNMP poll found ${iface.name} down (was up at the previous poll)`,
       });
     }
     if (!wasUp && after === 'up') {
       logs.push({
-        facility: 'LINK',
+        facility: 'NETMON',
         severity: 'Notice',
         host: device.name,
         ip: device.ip,
-        tag: '%LINK-3-UPDOWN',
-        message: `Interface ${iface.name}, changed state to up`,
+        tag: '%NETMON-5-PORT_UP',
+        message: `SNMP poll found ${iface.name} up (was down at the previous poll)`,
       });
     }
   }
@@ -858,16 +984,29 @@ const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => 
   const pollable = all.filter(d => d.pollEnabled);
   const timeoutMs = settings.pingTimeoutMs > 0 ? settings.pingTimeoutMs : env.snmp.timeoutMs;
 
-  const outcomes = await mapLimit(pollable, env.snmp.concurrency, async device => {
+  // Phase 1: talk to every device. One ICMP echo alongside the SNMP poll, inside the same
+  // cycle: no extra loop and never more often than snmpInterval (ทก. 2.4.6)
+  const probes = await mapLimit(pollable, env.snmp.concurrency, async device => {
     const pollTimestamp = nowTimestamp();
-    // One ICMP echo alongside the SNMP poll, inside the same cycle: no extra loop and
-    // never more often than snmpInterval (ทก. 2.4.6, constant pinging floods the network)
     const [result, icmp] = await Promise.all([
       pollDevice(targetFromDevice(device, { timeoutMs })),
       ping(device.ip, timeoutMs),
     ]);
+    return { device, result, icmp, pollTimestamp };
+  });
+
+  // Every device failed ping and SNMP together: the problem is on NetMonitor's side (its
+  // own link, IP change, or the switch it sits behind), not N separate outages.
+  // Decided on full cycles only; a one-device refresh cannot tell the two apart.
+  if (!deviceIds) await updateMonitoringPath(probes, startedAt);
+  const quiet = monitoringLost !== null;
+  const onSuppressed = (id: string) => monitoringLost?.devices.add(id);
+
+  // Phase 2: store each result. Statuses stay truthful (Offline) even when quiet;
+  // only the per-device alerts are held back.
+  const outcomes = await mapLimit(probes, env.snmp.concurrency, async ({ device, result, icmp, pollTimestamp }) => {
     try {
-      const applied = await applyResult(device, result, icmp, pollTimestamp, settings);
+      const applied = await applyResult(device, result, icmp, pollTimestamp, settings, { quiet, onSuppressed });
       return { device, ...applied };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to store poll result';
@@ -881,9 +1020,10 @@ const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => 
   }
   // APs ride the same cycle, but only on a full cycle, not a single-device refresh
   if (!deviceIds) {
-    await pollAccessPoints(timeoutMs).catch(error =>
+    await pollAccessPoints(timeoutMs, { quiet, onSuppressed: id => monitoringLost?.aps.add(id) }).catch(error =>
       console.error('[poller] access points:', error instanceof Error ? error.message : error)
     );
+    await raiseHeldBackAlerts();
   }
   await syncTopologyStatus();
   await pruneTelemetry();
@@ -920,7 +1060,7 @@ const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => 
   return summary;
 };
 
-/** Delete telemetry older than TELEMETRY_RETENTION_HOURS so SQLite stays small. */
+/** Delete telemetry older than TELEMETRY_RETENTION_HOURS so the database stays small. */
 const pruneTelemetry = async (): Promise<void> => {
   const cutoff = BigInt(Date.now() - env.telemetryRetentionHours * 3600 * 1000);
   await prisma.telemetrySample.deleteMany({ where: { takenAtMs: { lt: cutoff } } });

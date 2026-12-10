@@ -315,6 +315,40 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 )}
 
+                {/* Syslog receiver (ทก. 2.3.7.4): devices push their own log lines to udp/514 */}
+                {telemetryStatus.syslog && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-[11px] space-y-0.5 ${
+                      telemetryStatus.syslog.listening
+                        ? 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/50 text-slate-600 dark:text-slate-300'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <div className="font-semibold">
+                      {t('syslogReceiver')} (udp/{telemetryStatus.syslog.port}):{' '}
+                      {!telemetryStatus.syslog.enabled
+                        ? t('syslogReceiverDisabled')
+                        : telemetryStatus.syslog.listening
+                          ? t('syslogReceiverListening')
+                          : t('syslogReceiverStopped')}
+                    </div>
+                    {telemetryStatus.syslog.error && <div>{telemetryStatus.syslog.error}</div>}
+                    {telemetryStatus.syslog.listening && (
+                      <div className="font-mono">
+                        {t('syslogReceived')} {telemetryStatus.syslog.stored.toLocaleString()} ·{' '}
+                        {t('syslogLastReceived')}: {telemetryStatus.syslog.lastReceivedAt ?? t('syslogNothingYet')}
+                        {telemetryStatus.syslog.droppedUnknown > 0 && (
+                          <>
+                            {' '}
+                            · {t('syslogDroppedUnknown')} {telemetryStatus.syslog.droppedUnknown} (
+                            {telemetryStatus.syslog.unknownSources.join(', ')})
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Name the devices the last cycle could not reach, with the reason */}
                 {telemetryStatus.lastCycle?.devices.some(d => !d.ok) && (
                   <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] space-y-1">

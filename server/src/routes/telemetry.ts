@@ -7,6 +7,7 @@ import { getLastCycleSummary, runPollCycle, summaryForRole } from '../services/p
 import { getSettings } from '../services/settings.js';
 import { events } from '../services/events.js';
 import { env } from '../env.js';
+import { getSyslogListenerStatus } from '../services/syslog-listener.js';
 
 export const telemetryRouter = Router();
 telemetryRouter.use(requireAuth);
@@ -50,6 +51,8 @@ telemetryRouter.get(
       pollableCount,
       sampleCount,
       lastCycle: last ? summaryForRole(last, req.user!.role) : null,
+      // Event Log is hidden from Viewer (ทก. 2.3.6), so is the receiver behind it
+      syslog: req.user!.role === 'Viewer' ? null : getSyslogListenerStatus(),
       serverTime: nowTimestamp(),
     });
   })
