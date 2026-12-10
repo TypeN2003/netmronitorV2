@@ -182,6 +182,7 @@ const persistPorts = async (
       vlan: iface.vlan,
       vlanName: vlanNameById.get(iface.vlan) ?? `VLAN${iface.vlan}`,
       poeWatts: iface.poeWatts,
+      poeStatus: iface.poeStatus,
       inTrafficMbps: inMbps,
       outTrafficMbps: outMbps,
       errorDiscards: errorDelta,

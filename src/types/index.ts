@@ -143,6 +143,8 @@ export interface PortInfo {
   vlan: number;
   vlanName: string;
   poeWatts: number;
+  /** From POWER-ETHERNET-MIB; absent = the switch reports no PoE for this port */
+  poeStatus?: 'delivering' | 'searching' | 'disabled' | 'fault';
   inTrafficMbps: number;
   outTrafficMbps: number;
   errorDiscards: number;
@@ -155,6 +157,11 @@ export interface PortInfo {
   neighborPort?: string;
   /** Raise Down/Recovery alerts for this port even without a neighbour or Topology link. */
   monitored?: boolean;
+  /** Marked broken by a person: damage SNMP cannot see (a dead jack just reads "down"). */
+  manualFault?: boolean;
+  manualFaultNote?: string;
+  manualFaultBy?: string;
+  manualFaultAt?: string;
 }
 
 export interface VlanInfo {

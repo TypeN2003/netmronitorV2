@@ -14,30 +14,12 @@ import {
   Send,
   User,
   History,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 import { IncidentAlert, AlertNote } from '../types';
+import { Pager } from '../components/layout/Pager';
 
 /** Alerts shown per page; more than this and the list gets  < 1 2 3 >  paging. */
 const PAGE_SIZE = 10;
-
-/**
- * Page numbers to draw: every page when there are few, otherwise the first, the last
- * and the neighbours of the current one, with gaps ('…') in between.
- */
-const pageList = (current: number, total: number): Array<number | '…'> => {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const pages = new Set([1, total, current - 1, current, current + 1]);
-  const sorted = [...pages].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
-  const out: Array<number | '…'> = [];
-  for (const p of sorted) {
-    const last = out[out.length - 1];
-    if (typeof last === 'number' && p - last > 1) out.push('…');
-    out.push(p);
-  }
-  return out;
-};
 
 export const AlertsPage: React.FC = () => {
   const { t, lang } = useLanguage();
@@ -313,50 +295,7 @@ export const AlertsPage: React.FC = () => {
 
       {/* Paging, only once there are more than PAGE_SIZE alerts:  < 1 2 3 > */}
       {filteredAlerts.length > PAGE_SIZE && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-          <span className="text-slate-500 dark:text-slate-400">
-            {t('pagerShowing')} {firstIndex + 1}–{Math.min(firstIndex + PAGE_SIZE, filteredAlerts.length)} {t('pagerOf')}{' '}
-            {filteredAlerts.length}
-          </span>
-          <nav className="flex items-center gap-1" aria-label={t('pagerLabel')}>
-            <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page === 1}
-              aria-label={t('pagerPrev')}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            {pageList(page, pageCount).map((p, i) =>
-              p === '…' ? (
-                <span key={`gap-${i}`} className="px-1.5 text-slate-400">
-                  …
-                </span>
-              ) : (
-                <button
-                  key={p}
-                  onClick={() => setPage(p)}
-                  aria-current={p === page ? 'page' : undefined}
-                  className={`min-w-[2rem] px-2 py-1.5 rounded-lg border font-semibold tabular-nums ${
-                    p === page
-                      ? 'bg-cyan-600 border-cyan-600 text-white'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-cyan-400'
-                  }`}
-                >
-                  {p}
-                </button>
-              )
-            )}
-            <button
-              onClick={() => setPage(p => Math.min(pageCount, p + 1))}
-              disabled={page === pageCount}
-              aria-label={t('pagerNext')}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </nav>
-        </div>
+        <Pager page={page} pageSize={PAGE_SIZE} total={filteredAlerts.length} onPageChange={setPage} />
       )}
 
       {/* Acknowledge Modal with Mandatory Note Input */}

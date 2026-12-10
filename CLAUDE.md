@@ -116,7 +116,8 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 (Te1/1/1 ต่ออยู่และมีเพื่อนบ้าน LLDP, พอร์ต 8 มี CRC error, ถอดสายไว้บางพอร์ต, CPU เกินเกณฑ์)
 เพิ่มในหน้าเว็บด้วย IP `127.0.0.1` พอร์ต SNMP `11611`
 ตัวเลือก: `--ports 48` `--uplinks 4` (จำนวนพอร์ต), `--name` `--peer` `--peer-port` (เพื่อนบ้าน LLDP ของ Te1/1/1), `--temp 78` (เกินเกณฑ์อุณหภูมิ),
-`--flap 6` (Te1/1/1 ขึ้น/ลงทุก 6 วิ ทดสอบ Port Down/Recovery) และ vmVlan เขียนได้ (ทดสอบกำหนด VLAN)
+`--flap 6` (Te1/1/1 ขึ้น/ลงทุก 6 วิ ทดสอบ Port Down/Recovery), `--model 2960` (WS-C2960-48PST-L: Fa0/1–48 + Gi0/1–2 พร้อมค่า PoE ต่อพอร์ต)
+และ vmVlan เขียนได้ (ทดสอบกำหนด VLAN)
 รันสองตัว (`11611` + `11612 --name Lab-Dist-SW-01`) แล้วเพิ่มเป็น `127.0.0.1` / `127.0.0.2` จะได้เส้น Topology พร้อมเลขพอร์ต
 
 **npm install ฝั่ง frontend ต้องใช้ `--legacy-peer-deps`** เพราะ `package.json` ปิน `esbuild ^0.25`
@@ -319,8 +320,12 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   และที่การ์ดสถานะ Collector ในหน้าตั้งค่า)
 - **ไม่ดึง Config เองได้ (ยังไม่ทำ SSH):** ไม่ได้ล็อกอินเข้าอุปกรณ์ การสำรอง Config ต้องวาง/อัปโหลดไฟล์เข้ามา
   และ restore = ย้อนในฐานข้อมูล ยังต้องเอาไปใส่ที่อุปกรณ์เอง
-- **PoE ต่อพอร์ตเป็นการเดา:** Cisco index ตาราง PoE ด้วย `group.port` ไม่ใช่ `ifIndex`
-  โค้ดเดาจากชื่อพอร์ต (`Gi1/0/7` -> `1.7`) ถ้าแมปไม่ได้จะเป็น 0 W
+- **PoE ต่อพอร์ตจับคู่จากชื่อพอร์ต:** Cisco index ตาราง PoE ด้วย `group.port` ไม่ใช่ `ifIndex` (group เริ่มที่ 1)
+  `Gi1/0/7` -> `1.7`, 2960 รุ่นเดิม `Fa0/7` -> `1.7` (slot 0 = group 1) ถ้าสองพอร์ตได้ key เดียวกัน
+  (`Fa0/1` กับ uplink `Gi0/1`) ยกให้ชนิดพอร์ตที่มีใน PoE มากที่สุด (`assignPoeToInterfaces()`) แมปไม่ได้ = 0 W
+  ยังไม่ได้ลองกับ 2960 จริง ทดสอบด้วย `fake-switch --model 2960`
+  สถานะ PoE (`poeStatus`: delivering/searching/disabled/fault) มาจาก POWER-ETHERNET-MIB มาตรฐาน ทุกยี่ห้อ
+  `null` = สวิตช์ไม่รายงาน PoE หน้าพอร์ตแสดง "ไม่รองรับ PoE" / "PoE ปิดอยู่" แทน 0 W (วัตต์จริงมีเฉพาะ Cisco)
 - **ทราฟฟิกระดับอุปกรณ์ = ผลรวมทุกพอร์ต** จึงนับ traffic ที่วิ่งผ่านสวิตช์สองครั้ง
   (เข้าพอร์ตหนึ่ง ออกอีกพอร์ตหนึ่ง) เหมาะใช้ดูแนวโน้ม ไม่ใช่ตัวเลข WAN จริง
 - **`npm audit` ฝั่ง server ขึ้น 3 high** มาจาก `deepmerge-ts` ใน Prisma CLI (dev-only, ยังไม่มีเวอร์ชันที่แก้)

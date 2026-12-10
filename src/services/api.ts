@@ -379,6 +379,9 @@ export const api = {
       request<PortInfo>(`/ports/${deviceId}/${portId}/vlan`, { method: 'POST', body: { vlan } }),
     setMonitored: (deviceId: string, portId: number, monitored: boolean) =>
       request<PortInfo>(`/ports/${deviceId}/${portId}/monitored`, { method: 'PATCH', body: { monitored } }),
+    /** Marks a port broken by hand (or clears the mark); stored on the server only, no SNMP */
+    setManualFault: (deviceId: string, portId: number, manualFault: boolean, note?: string) =>
+      request<PortInfo>(`/ports/${deviceId}/${portId}/manual-fault`, { method: 'PATCH', body: { manualFault, note } }),
   },
 
   vlans: {

@@ -10,6 +10,7 @@ import type { NetworkDevice, PortInfo } from '../../types';
  * Nothing here is decoration for its own sake: every LED is driven by the polled state.
  *   LINK (left)  green = up, amber = minor errors, red = faulty (CRC / err-disabled), off = down
  *   ACT  (right) green, blinking = traffic seen in the last poll, off = idle
+ * A port a person marked broken (damage SNMP cannot see) gets a red overlay and number.
  */
 
 interface SwitchFaceplateProps {
@@ -179,7 +180,7 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
   const blocks = [...blockMap.entries()].sort((a, b) => a[0] - b[0]).map(([, cols]) => cols);
 
   const offline = device.status === 'offline';
-  const anyFault = ports.some(p => isUp(p) && (p.status === 'error' || p.status === 'warning'));
+  const anyFault = ports.some(p => p.manualFault || (isUp(p) && (p.status === 'error' || p.status === 'warning')));
   const anyTraffic = ports.some(hasTraffic);
 
   const statusLeds: Array<{ label: string; className: string; title: string }> = [
@@ -207,7 +208,8 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
   const tooltip = (port: PortInfo) =>
     `${port.name} · ${port.adminUp ? port.status.toUpperCase() : 'ADMIN DOWN'} · VLAN ${port.vlan}` +
     (isUp(port) ? ` · ${port.speed}` : '') +
-    (aliases.has(port.id) ? ` · = ${aliases.get(port.id)!.join(', ')}` : '');
+    (aliases.has(port.id) ? ` · = ${aliases.get(port.id)!.join(', ')}` : '') +
+    (port.manualFault ? ` · ${t('portManualFaultTitle')}${port.manualFaultNote ? `: ${port.manualFaultNote}` : ''}` : '');
 
   const ring = (port: PortInfo) =>
     selectedPortId === port.id
@@ -220,7 +222,7 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
     const number = (
       <span
         className={`text-[11px] font-mono font-semibold leading-none ${
-          selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
+          selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut || port.manualFault ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
         }`}
       >
         {label}
@@ -248,10 +250,16 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
           {/* LINK (left) and ACT (right) */}
           <span className={`absolute left-1 bottom-1 w-1.5 h-1.5 rounded-full ${linkLed(port)}`} />
           <span className={`absolute right-1 bottom-1 w-1.5 h-1.5 rounded-full ${actLed(port)}`} />
-          {shut && (
-            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold font-mono text-rose-400 bg-zinc-950/60 rounded-[3px]">
-              OFF
+          {port.manualFault ? (
+            <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-white bg-rose-600/85 border-2 border-rose-500 rounded-[3px]">
+              {t('portManualFaultBadge')}
             </span>
+          ) : (
+            shut && (
+              <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold font-mono text-rose-400 bg-zinc-950/60 rounded-[3px]">
+                OFF
+              </span>
+            )
           )}
         </span>
         {row === 'bottom' && number}
@@ -274,15 +282,21 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
           <span className="absolute inset-x-1.5 top-1.5 bottom-3 bg-zinc-950 rounded-[2px] border border-zinc-700" />
           <span className={`absolute left-1.5 bottom-1 w-1.5 h-1.5 rounded-full ${linkLed(port)}`} />
           <span className="absolute right-1.5 bottom-0.5 text-[7px] font-mono text-zinc-500">{port.portType}</span>
-          {shut && (
-            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold font-mono text-rose-400 bg-zinc-950/60 rounded-[3px]">
-              OFF
+          {port.manualFault ? (
+            <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-white bg-rose-600/85 border-2 border-rose-500 rounded-[3px]">
+              {t('portManualFaultBadge')}
             </span>
+          ) : (
+            shut && (
+              <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold font-mono text-rose-400 bg-zinc-950/60 rounded-[3px]">
+                OFF
+              </span>
+            )
           )}
         </span>
         <span
           className={`text-[10px] font-mono font-semibold leading-none ${
-            selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
+            selectedPortId === port.id ? 'text-sky-600 dark:text-sky-400' : shut || port.manualFault ? 'text-rose-500' : 'text-slate-700 dark:text-slate-200'
           }`}
         >
           {shortName(port.name)}
