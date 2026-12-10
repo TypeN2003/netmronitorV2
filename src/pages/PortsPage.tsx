@@ -108,7 +108,7 @@ export const PortsPage: React.FC = () => {
     if (!port.adminUp || port.status === 'down') return 'down';
     if (port.status === 'error') return 'error';
     if (port.status === 'warning') return 'warning';
-    if (port.portType === 'SFP+') return 'sfp';
+    if (port.portType !== 'RJ45') return 'sfp';
     return 'up';
   };
 
@@ -119,8 +119,9 @@ export const PortsPage: React.FC = () => {
 
   const getPortIndicatorColor = (port: PortInfo) => {
     if (!port.adminUp || port.status === 'down') return 'bg-slate-400 dark:bg-slate-600';
+    if (port.status === 'error') return 'bg-rose-500 shadow-xs shadow-rose-500';
     if (port.status === 'warning') return 'bg-amber-400 animate-pulse';
-    if (port.portType === 'SFP+') return 'bg-purple-400 shadow-xs shadow-purple-500';
+    if (port.portType !== 'RJ45') return 'bg-purple-400 shadow-xs shadow-purple-500';
     return 'bg-emerald-400 shadow-xs shadow-emerald-500';
   };
 

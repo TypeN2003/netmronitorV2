@@ -36,8 +36,30 @@ export const BackupManager: React.FC = () => {
     restoreBackup,
     runGlobalBackup,
     createBackup,
+    pullBackupOverSsh,
   } = useNetworkData();
   const { isAdmin, isEngineer } = useAuth();
+
+  // SSH pull (ทก. 2.3.8.2)
+  const [pullDeviceId, setPullDeviceId] = useState('');
+  const [pulling, setPulling] = useState(false);
+  const [pullError, setPullError] = useState<string | null>(null);
+  const pullDevice = devices.find(d => d.id === pullDeviceId);
+
+  const handlePullOverSsh = async () => {
+    if (!pullDevice) return;
+    setPulling(true);
+    setPullError(null);
+    const result = await pullBackupOverSsh(pullDevice.id);
+    setPulling(false);
+    if (!result.success) {
+      setPullError(result.error ?? t('sshPullFailed'));
+      return;
+    }
+    showNotification(
+      `${t('sshPullDone')}: ${pullDevice.name}` + (result.unchanged ? ` · ${t('sshPullUnchanged')}` : '')
+    );
+  };
 
   // Search & Filter in Archive
   const [search, setSearch] = useState('');
@@ -274,6 +296,62 @@ export const BackupManager: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* SSH pull (ทก. 2.3.8.2): read show running-config from the device itself */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs p-4">
+        <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+          <div className="flex-1">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-cyan-500" />
+              {t('sshPullTitle')}
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{t('sshPullSub')}</p>
+          </div>
+          <select
+            value={pullDeviceId}
+            onChange={e => {
+              setPullDeviceId(e.target.value);
+              setPullError(null);
+            }}
+            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none min-w-[260px]"
+          >
+            <option value="">{t('sshPullPick')}</option>
+            {devices.map(d => (
+              <option key={d.id} value={d.id} disabled={!d.canSsh}>
+                {d.name} ({d.ip}){d.canSsh ? '' : ` · ${t('sshPullNoLogin')}`}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handlePullOverSsh}
+            disabled={!pullDeviceId || pulling || (!isAdmin && !isEngineer)}
+            className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs disabled:opacity-50"
+          >
+            {pulling ? (
+              <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {pulling ? t('sshPulling') : t('sshPullButton')}
+          </button>
+        </div>
+        {pullDevice?.lastSshPullAt && (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 font-mono">
+            {t('sshLastPull')}: {pullDevice.lastSshPullAt}
+            {pullDevice.sshHostKey && ` · host key SHA256:${pullDevice.sshHostKey.slice(0, 16)}…`}
+          </p>
+        )}
+        {pullError && (
+          <p className="mt-2 text-[11px] text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+            {pullError}
+          </p>
+        )}
+        {devices.length > 0 && !devices.some(d => d.canSsh) && (
+          <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">{t('sshPullNoneConfigured')}</p>
+        )}
       </div>
 
       {/* Section 2: Configuration Backup Archive & Repository Table */}

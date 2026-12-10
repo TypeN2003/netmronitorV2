@@ -18,6 +18,7 @@ import {
   Radio,
   XCircle,
   PauseCircle,
+  Terminal,
 } from 'lucide-react';
 import { NetworkDevice, SnmpProbeResult } from '../types';
 import { api } from '../services/api';
@@ -73,6 +74,7 @@ export const DevicesPage: React.FC = () => {
   const [editProbe, setEditProbe] = useState<SnmpProbeResult | null>(null);
   const [isTestingEdit, setIsTestingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editSsh, setEditSsh] = useState({ username: '', password: '', port: '22', enableSecret: '', resetHostKey: false });
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   // Device ids currently being polled, so each row can show its own spinner
   const [pollingIds, setPollingIds] = useState<Set<string>>(new Set());
@@ -126,6 +128,13 @@ export const DevicesPage: React.FC = () => {
       snmpV3AuthProtocol: device.snmpV3AuthProtocol ?? 'sha',
       snmpV3PrivProtocol: device.snmpV3PrivProtocol ?? 'aes',
     });
+    setEditSsh({
+      username: device.sshUsername ?? '',
+      password: '',
+      port: String(device.sshPort ?? 22),
+      enableSecret: '',
+      resetHostKey: false,
+    });
     setEditProbe(null);
     setEditError(null);
   };
@@ -172,10 +181,23 @@ export const DevicesPage: React.FC = () => {
       if (editSnmp.snmpV3PrivKey) snmpUpdates.snmpV3PrivKey = editSnmp.snmpV3PrivKey;
     }
 
+    // SSH login for config pulls (ทก. 2.3.8.2): blank password / enable secret = keep stored
+    const sshUpdates: Record<string, unknown> = {};
+    const sshUser = editSsh.username.trim();
+    if (sshUser !== (editingLocation.device.sshUsername ?? '')) sshUpdates.sshUsername = sshUser;
+    if (sshUser) {
+      if (editSsh.password) sshUpdates.sshPassword = editSsh.password;
+      if (editSsh.enableSecret) sshUpdates.sshEnableSecret = editSsh.enableSecret;
+      const port = Number(editSsh.port);
+      if (Number.isInteger(port) && port > 0 && port !== (editingLocation.device.sshPort ?? 22)) sshUpdates.sshPort = port;
+      if (editSsh.resetHostKey) sshUpdates.sshHostKeyReset = true;
+    }
+
     const res = await updateDevice(editingLocation.device.id, {
       location: editingLocation.location.trim(),
       rack: editingLocation.rack.trim(),
       ...snmpUpdates,
+      ...sshUpdates,
     });
 
     setIsSavingEdit(false);
@@ -633,6 +655,74 @@ export const DevicesPage: React.FC = () => {
                       {editingLocation.device.lastError}
                     </span>
                   </div>
+                )}
+              </div>
+
+              {/* SSH: only used to read show running-config for backups (ทก. 2.3.8.2) */}
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Terminal className="w-3.5 h-3.5 text-cyan-500" />
+                  {t('sshLoginTitle')}
+                </h4>
+                <p className="text-[11px] text-slate-400">{t('sshLoginHint')}</p>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="col-span-2 block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{t('sshUsername')}</span>
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={editSsh.username}
+                      onChange={e => setEditSsh({ ...editSsh, username: e.target.value })}
+                      className="mt-1 w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{t('sshPort')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={editSsh.port}
+                      onChange={e => setEditSsh({ ...editSsh, port: e.target.value })}
+                      className="mt-1 w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                  </label>
+                  <label className="col-span-3 sm:col-span-1 block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{t('sshPassword')}</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={editSsh.password}
+                      placeholder={editingLocation.device.canSsh ? t('sshKeepStored') : ''}
+                      onChange={e => setEditSsh({ ...editSsh, password: e.target.value })}
+                      className="mt-1 w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                  </label>
+                  <label className="col-span-3 sm:col-span-2 block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{t('sshEnableSecret')}</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={editSsh.enableSecret}
+                      placeholder={editingLocation.device.hasSshEnableSecret ? t('sshKeepStored') : t('sshEnableOptional')}
+                      onChange={e => setEditSsh({ ...editSsh, enableSecret: e.target.value })}
+                      className="mt-1 w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                  </label>
+                </div>
+                {editingLocation.device.sshHostKey && (
+                  <label className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={editSsh.resetHostKey}
+                      onChange={e => setEditSsh({ ...editSsh, resetHostKey: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t('sshResetHostKey')}
+                      <span className="block font-mono text-[10px]">SHA256:{editingLocation.device.sshHostKey}</span>
+                    </span>
+                  </label>
                 )}
               </div>
 

@@ -1,15 +1,16 @@
 import { createApp } from './app.js';
 import { env } from './env.js';
-import { prisma, disconnectPrisma } from './prisma.js';
+import { prisma, disconnectPrisma, pingDatabase, assertReplicaSet } from './prisma.js';
 import { getSettings } from './services/settings.js';
 import { startPoller, stopPoller } from './services/poller.js';
 import { applyVlanRules } from './services/vlan-placement.js';
+import { startSyslogListener, stopSyslogListener } from './services/syslog-listener.js';
 
 const main = async (): Promise<void> => {
-  // Fail here rather than on the first request if the database file is missing
-  await prisma.$queryRaw`SELECT 1`;
-  // WAL lets the web pages read while the poller writes (stored in the DB file, so this sticks)
-  await prisma.$queryRawUnsafe('PRAGMA journal_mode = WAL;');
+  // Fail here rather than on the first request if MongoDB is down; under systemd the
+  // service then restarts and tries again until the database is back
+  await pingDatabase();
+  await assertReplicaSet();
   const settings = await getSettings();
 
   const userCount = await prisma.user.count();
@@ -30,10 +31,12 @@ const main = async (): Promise<void> => {
   // Places VLANs that existed before the placement rules did, and catches rule edits made offline
   await applyVlanRules().catch(error => console.error('[boot] VLAN placement failed:', error));
   startPoller();
+  startSyslogListener();
 
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`[boot] ${signal} received, shutting down`);
     stopPoller();
+    await stopSyslogListener();
     server.close();
     await disconnectPrisma();
     process.exit(0);

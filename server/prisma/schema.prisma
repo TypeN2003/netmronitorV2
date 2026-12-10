@@ -1,8 +1,10 @@
-// NetMonitor database schema.
+// NetMonitor database schema (MongoDB through Prisma, ทก. 2.6.2).
 // Mirrors src/types/index.ts on the frontend so API responses need no reshaping.
+// MongoDB needs a replica set (even a single node) because the poller writes in
+// transactions; DATABASE_URL must carry ?replicaSet=... (see .env.example).
 
 datasource db {
-  provider = "sqlite"
+  provider = "mongodb"
   url      = env("DATABASE_URL")
 }
 
@@ -13,7 +15,7 @@ generator client {
 // ---------------------------------------------------------------- users
 
 model User {
-  id           String   @id
+  id           String   @id @map("_id")
   name         String   @unique
   email        String   @unique
   passwordHash String
@@ -37,7 +39,7 @@ model User {
 }
 
 model PasswordReset {
-  id        String  @id
+  id        String  @id @map("_id")
   userId    String
   otpHash   String
   expiresAt BigInt
@@ -50,7 +52,7 @@ model PasswordReset {
 // ---------------------------------------------------------------- inventory
 
 model Device {
-  id       String @id
+  id       String @id @map("_id")
   name     String @unique
   ip       String @unique
   mac      String @default("")
@@ -102,6 +104,18 @@ model Device {
   snmpV3PrivKey       String?
   snmpV3Context       String?
 
+  // SSH login used only to read `show running-config` for config backups (ทก. 2.3.8.2).
+  // Password / enable secret are credentials: never serialized to the browser.
+  sshUsername     String?
+  sshPassword     String?
+  sshPort         Int     @default(22)
+  // Only needed when the account lands in user EXEC (">"); privilege 15 accounts skip it
+  sshEnableSecret String?
+  // SHA-256 of the host key seen on the first successful login (trust on first use);
+  // a different key later is refused instead of sending the password to it
+  sshHostKey      String?
+  lastSshPullAt   String?
+
   pollEnabled Boolean @default(true)
   // Set when the last poll failed, so the API can explain why a device shows offline
   lastError    String?
@@ -119,7 +133,7 @@ model Device {
 }
 
 model Port {
-  id       Int    @id @default(autoincrement())
+  id       String    @id @default(auto()) @map("_id") @db.ObjectId
   deviceId String
   ifIndex  Int // SNMP ifIndex, the real identity of the port
   portId   Int // 1-based position used by the frontend port grid
@@ -138,7 +152,7 @@ model Port {
   connectedDevice String?
   connectedMac    String?
   adminUp         Boolean @default(true)
-  portType        String  @default("RJ45") // RJ45 | SFP+ | QSFP
+  portType        String  @default("RJ45") // RJ45 | SFP | SFP+ | QSFP
 
   // Learned over LLDP / CDP: who is plugged into this port
   neighborName    String?
@@ -162,7 +176,7 @@ model Port {
 }
 
 model Vlan {
-  id              Int     @id // the real 802.1Q VLAN id
+  id              Int     @id @map("_id") // the real 802.1Q VLAN id
   name            String
   subnet          String  @default("")
   gateway         String  @default("")
@@ -197,7 +211,7 @@ model Vlan {
  * lowest sortOrder wins. A VLAN a person placed by hand (assignedBy = manual) is skipped.
  */
 model VlanRule {
-  id           String  @id
+  id           String  @id @map("_id")
   name         String
   sortOrder    Int     @default(0)
   vlanFrom     Int?
@@ -219,11 +233,11 @@ model VlanRule {
 
 /** One floor plan. APs are placed on it as fractions of the image size. */
 model Floor {
-  id        String  @id
+  id        String  @id @map("_id")
   building  String
   name      String
   sortOrder Int     @default(0)
-  // data:image/...;base64,... kept in the row so a copy of the .db file carries the plans too
+  // data:image/...;base64,... kept in the document so a database dump carries the plans too
   imageData String?
   createdAt String
   updatedAt String
@@ -234,7 +248,7 @@ model Floor {
 }
 
 model AccessPoint {
-  id               String @id
+  id               String @id @map("_id")
   name             String
   ip               String
   // Position on the floor plan, 0..1 of the image width/height; null = not placed yet
@@ -272,7 +286,7 @@ model AccessPoint {
 }
 
 model ClientSession {
-  id            String  @id
+  id            String  @id @map("_id")
   hostname      String
   ip            String
   mac           String
@@ -293,7 +307,7 @@ model ClientSession {
 // ---------------------------------------------------------------- topology
 
 model TopologyNode {
-  id          String  @id
+  id          String  @id @map("_id")
   label       String
   ip          String  @default("")
   tier        Int     @default(3)
@@ -313,7 +327,7 @@ model TopologyNode {
 }
 
 model TopologyLink {
-  id       String @id
+  id       String @id @map("_id")
   source   String
   target   String
   speed    String
@@ -332,7 +346,7 @@ model TopologyLink {
 // ---------------------------------------------------------------- alerts and logs
 
 model Alert {
-  id             String  @id
+  id             String  @id @map("_id")
   timestamp      String
   deviceName     String
   deviceIp       String
@@ -356,7 +370,7 @@ model Alert {
 }
 
 model AlertNote {
-  id        String @id
+  id        String @id @map("_id")
   alertId   String
   author    String
   role      String
@@ -369,7 +383,7 @@ model AlertNote {
 }
 
 model Syslog {
-  id        String @id
+  id        String @id @map("_id")
   timestamp String
   facility  String
   severity  String // Emergency | Alert | Critical | Error | Warning | Notice | Info
@@ -384,7 +398,7 @@ model Syslog {
 // ---------------------------------------------------------------- config backups
 
 model Backup {
-  id             String  @id
+  id             String  @id @map("_id")
   deviceId       String?
   deviceName     String
   deviceIp       String
@@ -406,7 +420,7 @@ model Backup {
 
 /** Starting configuration for a new device (ทก. 2.3.8.3). Picked in the Config import dialog. */
 model ConfigTemplate {
-  id          String @id
+  id          String @id @map("_id")
   name        String @unique
   description String @default("")
   deviceType  String @default("Edge Switch")
@@ -421,7 +435,7 @@ model ConfigTemplate {
 // ---------------------------------------------------------------- settings and history
 
 model Settings {
-  id                    Int     @id @default(1)
+  id                    Int     @id @default(1) @map("_id")
   snmpInterval          Int     @default(300)
   pingTimeoutMs         Int     @default(2000)
   packetLossThreshold   Int     @default(5)
@@ -464,7 +478,7 @@ model Settings {
 
 // One row per device per poll. Feeds the Dashboard and Statistics charts.
 model TelemetrySample {
-  id             Int    @id @default(autoincrement())
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
   deviceId       String
   takenAt        String // local-time string
   takenAtMs      BigInt // epoch ms, for range queries and pruning

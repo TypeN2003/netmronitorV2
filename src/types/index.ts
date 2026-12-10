@@ -115,6 +115,15 @@ export interface NetworkDevice {
   pollEnabled?: boolean;
   /** True when a write credential exists, so ports can be shut from NetMonitor. */
   canWriteSnmp?: boolean;
+  /** SSH login for config pulls (ทก. 2.3.8.2). The password itself never reaches the browser. */
+  sshUsername?: string;
+  sshPort?: number;
+  /** True when a username and password are stored, so "Pull over SSH" can run. */
+  canSsh?: boolean;
+  hasSshEnableSecret?: boolean;
+  /** SHA-256 of the host key recorded on the first pull (trust on first use). */
+  sshHostKey?: string;
+  lastSshPullAt?: string;
   /** Why the last poll failed, or which metrics the agent did not answer. */
   lastError?: string;
   lastPolledAt?: string;
@@ -140,7 +149,7 @@ export interface PortInfo {
   connectedDevice?: string;
   connectedMac?: string;
   adminUp: boolean;
-  portType: 'RJ45' | 'SFP+' | 'QSFP';
+  portType: 'RJ45' | 'SFP' | 'SFP+' | 'QSFP';
   /** Learned over LLDP/CDP: the device and interface at the other end of the cable. */
   neighborName?: string;
   neighborPort?: string;
@@ -460,6 +469,19 @@ export interface TelemetryStatus {
     skipped: number;
     /** error / responseMs are left out for Viewer (device detail, ทก. 2.3.6.2.3). */
     devices: Array<{ id: string; name: string; ip: string; ok: boolean; error?: string; responseMs?: number }>;
+  } | null;
+  /** Syslog receiver on UDP 514 (ทก. 2.3.7.4). null for Viewer, who cannot open the Event Log. */
+  syslog?: {
+    enabled: boolean;
+    listening: boolean;
+    port: number;
+    error: string | null;
+    received: number;
+    stored: number;
+    droppedUnknown: number;
+    droppedMalformed: number;
+    lastReceivedAt: string | null;
+    unknownSources: string[];
   } | null;
   serverTime: string;
 }

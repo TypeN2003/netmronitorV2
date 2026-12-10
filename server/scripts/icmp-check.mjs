@@ -5,7 +5,7 @@
  *
  * Self-contained: it does NOT touch the dev server on :4000, the real database or the
  * fake switches on udp/11611-11612. It creates its own throw-away world:
- *   - database    server/prisma/icmp-test.db  (db push + seed, deleted at the end)
+ *   - database    throw-away MongoDB replica set (db push + seed, deleted at the end)
  *   - API server  http://localhost:4001       (POLLER_ENABLED=false, cycles run on demand)
  *   - fake switch udp/11621 (always up) and udp/11622 (started mid-test for "recovery")
  *
@@ -26,11 +26,12 @@
  *   icmp-engineer@netmonitor.internal / EngineerTest-2026,
  *   icmp-viewer@netmonitor.internal / ViewerTest-2026
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startTestMongo } from './lib/test-mongo.mjs';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import snmp from 'net-snmp';
@@ -40,8 +41,7 @@ const API_PORT = Number(process.env.ICMP_API_PORT || 4001);
 const BASE = `http://localhost:${API_PORT}/api`;
 const FAKE_OK = 11621;
 const FAKE_LATE = 11622;
-const DB_FILE = path.join(SERVER_DIR, 'prisma', 'icmp-test.db');
-const DB_URL = 'file:./icmp-test.db'; // relative to server/prisma
+let mongo = null; // started in setup
 const KEEP = process.env.KEEP === '1';
 
 const work = mkdtempSync(path.join(tmpdir(), 'icmp-check-'));
@@ -113,11 +113,17 @@ const portFree = (port, udp) =>
     srv.listen(port, () => srv.close(() => resolve(true)));
   });
 
-const runNode = (args, env) => {
-  const r = spawnSync(process.execPath, args, { cwd: SERVER_DIR, env: { ...process.env, ...env }, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`node ${args.join(' ')} failed:\n${r.stdout}\n${r.stderr}`);
-  return r.stdout;
-};
+// Async on purpose: the test MongoDB is a child of this process, and a spawnSync here
+// would stop this process reading mongod's log pipe, so mongod blocks and db push waits forever
+const runNode = (args, env) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd: SERVER_DIR, env: { ...process.env, ...env } });
+    let out = '';
+    child.stdout.on('data', d => (out += d));
+    child.stderr.on('data', d => (out += d));
+    child.on('error', reject);
+    child.on('close', code => (code === 0 ? resolve(out) : reject(new Error(`node ${args.join(' ')} failed:\n${out}`))));
+  });
 
 const start = (label, args, env = {}) => {
   const child = spawn(process.execPath, args, { cwd: SERVER_DIR, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -136,9 +142,7 @@ const cleanup = async () => {
   cleaned = true;
   for (const c of children) if (c.exitCode === null) c.kill();
   await wait(1500);
-  for (const f of [DB_FILE, `${DB_FILE}-journal`, `${DB_FILE}-wal`, `${DB_FILE}-shm`]) {
-    try { if (existsSync(f)) rmSync(f); } catch (e) { console.log(`WARN  could not delete ${f}: ${e.message}`); }
-  }
+  if (mongo) await mongo.stop().catch(e => console.log(`WARN  could not stop the test MongoDB: ${e.message}`));
   try { rmSync(work, { recursive: true, force: true }); } catch {}
 };
 process.on('SIGINT', async () => { await cleanup(); process.exit(130); });
@@ -182,18 +186,20 @@ try {
   for (const [p, udp] of [[API_PORT, false], [FAKE_OK, true], [FAKE_LATE, true]]) {
     if (!(await portFree(p, udp))) throw new Error(`${udp ? 'udp' : 'tcp'}/${p} is already in use; stop whatever uses it or pick another port`);
   }
-  for (const f of [DB_FILE, `${DB_FILE}-wal`, `${DB_FILE}-shm`]) if (existsSync(f)) rmSync(f);
+  mongo = await startTestMongo('netmonitor_icmp_test');
 
-  const dbEnv = { DATABASE_URL: DB_URL, SEED_ADMIN_PASSWORD: 'admin123', SEED_DEVICE_IP: '' };
+  const dbEnv = { DATABASE_URL: mongo.url, SEED_ADMIN_PASSWORD: 'admin123', SEED_DEVICE_IP: '' };
   // --skip-generate: the Prisma client DLL is locked while the dev server on :4000 runs
-  runNode([path.join('node_modules', 'prisma', 'build', 'index.js'), 'db', 'push', '--skip-generate', '--accept-data-loss'], dbEnv);
-  runNode([path.join('node_modules', 'tsx', 'dist', 'cli.mjs'), path.join('prisma', 'seed.ts')], dbEnv);
+  await runNode([path.join('node_modules', 'prisma', 'build', 'index.js'), 'db', 'push', '--skip-generate', '--accept-data-loss'], dbEnv);
+  await runNode([path.join('node_modules', 'tsx', 'dist', 'cli.mjs'), path.join('prisma', 'seed.ts')], dbEnv);
 
   const fake = start('fake-switch:11621', ['scripts/fake-switch.mjs', String(FAKE_OK), 'public', '--name', 'ICMP-Fake-OK']);
   const server = start('api:4001', ['--require', SHIM, '--import', 'tsx', 'src/index.ts'], {
     ...dbEnv,
     PORT: String(API_PORT),
     POLLER_ENABLED: 'false',
+    // udp/514 belongs to the dev server on :4000; the test instance does not need it
+    SYSLOG_ENABLED: 'false',
   });
   let up = false;
   for (let i = 0; i < 60 && !up; i++) {
@@ -398,7 +404,7 @@ try {
   // ---------------------------------------------------------------- transitions + SSE
   console.log('\n--- Cycle 2: devices that were seen before go silent / unreachable (SSE open)');
   const { PrismaClient } = await import('@prisma/client');
-  const prisma = new PrismaClient({ datasources: { db: { url: DB_URL } } });
+  const prisma = new PrismaClient({ datasources: { db: { url: mongo.url } } });
   const marked = await prisma.device.updateMany({
     where: { id: { in: [silentId, deadId] } },
     data: { status: 'online', statusReason: 'ok', lastSeen: '2026-12-06 08:00:00' },
@@ -564,7 +570,7 @@ try {
   ctrl.abort();
 
   if (KEEP) {
-    console.log(`\nKEEP=1: API ${BASE}, fake switches udp/${FAKE_OK} + udp/${FAKE_LATE}, DB ${DB_FILE}. Ctrl+C to stop and clean up.`);
+    console.log(`\nKEEP=1: API ${BASE}, fake switches udp/${FAKE_OK} + udp/${FAKE_LATE}, DB ${mongo.url}. Ctrl+C to stop and clean up.`);
     console.log(`summary: ${results.pass} passed, ${results.fail} failed`);
     await new Promise(() => setInterval(() => {}, 1 << 30)); // keep the event loop alive until Ctrl+C
   }

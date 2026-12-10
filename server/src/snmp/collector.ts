@@ -15,6 +15,7 @@ import {
   IF_ADMIN_STATUS,
   IF_OPER_STATUS,
   PHYSICAL_IF_TYPES,
+  INTERNAL_IF_DESCR,
   ETHERLIKE,
   ENTITY_MIB,
   ENTITY_SENSOR,
@@ -47,7 +48,7 @@ export interface PolledInterface {
   operUp: boolean;
   speedMbps: number;
   speedLabel: string;
-  portType: 'RJ45' | 'SFP+' | 'QSFP';
+  portType: 'RJ45' | 'SFP' | 'SFP+' | 'QSFP';
   duplex: 'Full' | 'Half' | 'Auto';
   inOctets: bigint | null;
   outOctets: bigint | null;
@@ -140,12 +141,15 @@ const speedLabelFor = (mbps: number, operUp: boolean): string => {
  * Agents do not report connector type, and a 10G port that is currently down still has
  * an SFP+ cage, so the name wins when it says so.
  */
-const portTypeFor = (name: string, speedMbps: number): 'RJ45' | 'SFP+' | 'QSFP' => {
+const portTypeFor = (name: string, speedMbps: number): 'RJ45' | 'SFP' | 'SFP+' | 'QSFP' => {
   const n = name.toLowerCase();
   if (/hundredgig|fortygig|^fo|^hu|qsfp/.test(n)) return 'QSFP';
   if (/twentyfivegig|tengig|^te\d|^xe-|sfp\+/.test(n)) return 'SFP+';
   if (speedMbps >= 40000) return 'QSFP';
   if (speedMbps >= 10000) return 'SFP+';
+  // Catalyst 3650/3850/9200/9300: slot x/1/y is the uplink network module, so a
+  // GigabitEthernet there is a 1G SFP cage (Gi1/1/1-4), not a front copper jack.
+  if (/^gi(gabitethernet)?\d+\/1\/\d+$/.test(n)) return 'SFP';
   return 'RJ45';
 };
 
@@ -346,7 +350,8 @@ const readIdentity = async (
   };
 
   model = pickFrom(models);
-  firmware = pickFrom(softwareRevs);
+  // Cisco ISR G2 reports "15.6(3)M4, RELEASE SOFTWARE (fc1)": keep the version only
+  firmware = pickFrom(softwareRevs).split(',')[0].trim();
   serial = pickFrom(serials);
 
   if (vendor === 'fortinet' && !firmware) {
@@ -453,7 +458,7 @@ const readInterfaces = async (session: SnmpSession, vendor: Vendor): Promise<Pol
       name,
       description: alias || descr,
       ifType,
-      isPhysical: PHYSICAL_IF_TYPES.has(ifType),
+      isPhysical: PHYSICAL_IF_TYPES.has(ifType) && !INTERNAL_IF_DESCR.test(descr),
       adminUp,
       operUp,
       speedMbps,
@@ -632,6 +637,9 @@ const readVlans = async (session: SnmpSession, vendor: Vendor): Promise<PolledVl
       // index is managementDomainIndex.vlanId
       const vlanId = Number(index.split('.').pop());
       if (!Number.isFinite(vlanId) || vlanId <= 0 || vlanId > 4094) continue;
+      // 1002-1005 are the fixed FDDI / Token Ring VLANs every Catalyst reports; they cannot
+      // carry Ethernet ports or be deleted, so listing them on the VLAN page is noise
+      if (vlanId >= 1002 && vlanId <= 1005) continue;
       const operational = states.size === 0 || asInt(states.get(index), 1) === 1;
       if (!operational) continue;
       vlans.set(vlanId, asString(nameValue, `VLAN${vlanId}`));

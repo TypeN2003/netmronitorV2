@@ -66,4 +66,12 @@ export const env = {
 
   telemetryRetentionHours: num(process.env.TELEMETRY_RETENTION_HOURS, 168),
   syslogMaxRows: num(process.env.SYSLOG_MAX_ROWS, 5000),
+
+  // Syslog receiver (ทก. 2.3.7.4). 514 needs root on Linux; set SYSLOG_PORT=5514 there
+  // and point the devices at that port, or grant CAP_NET_BIND_SERVICE.
+  syslog: {
+    enabled: bool(process.env.SYSLOG_ENABLED, true),
+    port: num(process.env.SYSLOG_PORT, 514),
+    bindAddress: process.env.SYSLOG_BIND || '0.0.0.0',
+  },
 };

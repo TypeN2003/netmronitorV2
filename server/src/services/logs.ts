@@ -67,7 +67,7 @@ export const writeLogs = async (inputs: LogInput[]): Promise<void> => {
 
 /**
  * Drop the oldest rows once the table passes SYSLOG_MAX_ROWS.
- * The poller writes on every cycle, so without this the SQLite file grows forever.
+ * The poller writes on every cycle, so without this the database grows forever.
  */
 export const pruneLogs = async (): Promise<number> => {
   const total = await prisma.syslog.count();

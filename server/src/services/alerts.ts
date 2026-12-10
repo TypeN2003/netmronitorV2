@@ -18,6 +18,9 @@ export const ALERT_CATEGORY = {
   temperature: 'High Temperature',
   traffic: 'High Traffic',
   apDown: 'Access Point Down',
+  // Every device failed ping + SNMP in the same cycle: NetMonitor's own link or the switch
+  // it sits behind is down. One alert replaces one per device (see executeCycle).
+  monitoringLost: 'Monitoring Path Lost',
 } as const;
 
 /** Thai copy for the categories the collector raises, used by alertText(alert, lang). */
@@ -29,6 +32,7 @@ const CATEGORY_TH: Record<string, string> = {
   [ALERT_CATEGORY.temperature]: 'อุณหภูมิอุปกรณ์สูงเกินเกณฑ์',
   [ALERT_CATEGORY.traffic]: 'ปริมาณทราฟฟิกสูงเกินเกณฑ์',
   [ALERT_CATEGORY.apDown]: 'จุดกระจายสัญญาณไร้สายไม่ตอบ (Down)',
+  [ALERT_CATEGORY.monitoringLost]: 'NetMonitor ติดต่ออุปกรณ์ไม่ได้ทั้งหมด',
 };
 
 export interface RaiseAlertInput {

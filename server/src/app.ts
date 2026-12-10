@@ -3,7 +3,7 @@ import cors from 'cors';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
-import { prisma } from './prisma.js';
+import { prisma, pingDatabase } from './prisma.js';
 import { errorHandler, notFound, asyncHandler } from './middleware/error.js';
 import { requireAuth, type AuthedRequest } from './middleware/auth.js';
 import { authRouter } from './routes/auth.js';
@@ -74,7 +74,7 @@ export const createApp = (): express.Express => {
   app.get(
     '/api/health',
     asyncHandler(async (_req, res) => {
-      await prisma.$queryRaw`SELECT 1`;
+      await pingDatabase();
       res.json({
         status: 'ok',
         service: 'netmonitor-collector',

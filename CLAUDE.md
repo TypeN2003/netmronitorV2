@@ -11,9 +11,14 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 ตำแหน่ง AP ตามชั้น 2.3.5.1.2, Template / กำหนด VLAN ให้พอร์ต 2.3.8.3–2.3.8.4 และเงื่อนไขแจ้งเตือนทั้งหมด 2.3.11)
 
 **เวอร์ชัน 2 = ต่อกับอุปกรณ์จริงแล้ว:** มี backend ใน `server/` ดึงข้อมูลผ่าน SNMP v2c/v3 จริง
-เก็บใน SQLite ผ่าน Prisma ไม่มี mock data และไม่ใช้ `localStorage` เก็บข้อมูลอุปกรณ์อีกแล้ว
+เก็บใน MongoDB ผ่าน Prisma ไม่มี mock data และไม่ใช้ `localStorage` เก็บข้อมูลอุปกรณ์อีกแล้ว
 (เหลือแค่ธีม ภาษา และ JWT) — ทก. ข้อ 2.7.1.5–2.7.1.7 ยังบรรยาย V1 (UI + Mock Data, ยังไม่มี Express) ซึ่งเก่ากว่าโค้ดแล้ว
-**กำลังจะทำ (ผู้ใช้เลือกแล้ว):** รับ Syslog UDP 514 (ทก. 2.3.7.4), ดึง Config ผ่าน SSH (ทก. 2.3.8.2)
+**รับ Syslog UDP 514 ทำแล้ว** (ทก. 2.3.7.4, `server/src/services/syslog-listener.ts`): รับเฉพาะ IP ของอุปกรณ์/AP ที่ลงทะเบียน,
+เขียนเป็นชุดทุก 1 วินาที, เวลาที่เก็บ = เวลาที่รับ (นาฬิกาอุปกรณ์ในแล็บมักผิด), ตั้งพอร์ตด้วย `SYSLOG_PORT` (Linux ต้องใช้ 5514 หรือให้สิทธิ์ bind), สถานะอยู่ที่การ์ด Collector หน้าตั้งค่า
+**ดึง Config ผ่าน SSH ทำแล้ว** (ทก. 2.3.8.2, `server/src/services/ssh-config.ts`, `POST /api/backups/pull`): ส่งแค่ `terminal length 0`/`show running-config`/`exit`,
+จำ host key ครั้งแรก (TOFU) แล้วปฏิเสธถ้าเปลี่ยน, รหัส SSH/enable ไม่ถูก serialize; ตั้ง login ที่ แก้ไขอุปกรณ์ → SSH, ปุ่มดึงอยู่หน้า สำรองข้อมูล Config
+**Deploy:** VM1 Ubuntu + systemd (restart เอง) + Tailscale (SSH ระยะไกล + Funnel เปิดเว็บที่ URL ถาวรฟรี `https://netmon-web.<tailnet>.ts.net`, บริการ `netmonitor-url` ส่ง URL เข้า Telegram ทุกครั้งที่บูต)
+คู่มือ `docs/deploy-vm1.md` และ `docs/NetMonitor_Deploy_Guide.pdf`
 ไม่ทำ: RUCKUS One API (Telegram และอีเมลส่งจริงได้แล้ว)
 
 ## Tech stack
@@ -24,7 +29,7 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 | สองภาษา | `src/context/LanguageContext.tsx` (`t('key')`, th/en) | 2.3.9 |
 | Backend / Collector | Node.js + Express (REST API + SSE), zod ตรวจ input, JWT | 2.4.2.3, 2.6.2 |
 | ดึงข้อมูลอุปกรณ์ | SNMP v2c/v3 (`net-snmp`) สำหรับ Router/Switch/Server; ICMP ping (คำสั่ง `ping` ของ OS) สำหรับ AP | 2.3.1, 2.4.2.1–2.4.2.2 |
-| ฐานข้อมูล | SQLite ผ่าน Prisma | 2.6.2 |
+| ฐานข้อมูล | MongoDB 8 (replica set 1 ตัว) ผ่าน Prisma 6 — **อย่าอัปเป็น Prisma 7** (ยังไม่รองรับ MongoDB) | 2.6.2 |
 | แจ้งเตือน | Telegram Bot API, อีเมล (nodemailer) | 2.3.7.5, 2.3.11 |
 | ทดสอบ | fake-switch (SNMP agent ปลอม), scope-check, ui-check (Chrome headless), EVE-NG (เมื่อมีเครื่อง) | 2.5.5, 2.7.1.4 |
 
@@ -63,6 +68,9 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 ต้องรันสองฝั่งพร้อมกัน
 
 ```bash
+# MongoDB สำหรับ dev (terminal 0) ไม่ต้องติดตั้ง MongoDB: ดาวน์โหลด mongod ครั้งแรก (~740 MB) แล้วเก็บข้อมูลใน server/.mongo-data
+cd server && npm run mongo:dev # replica set rs0 ที่ 127.0.0.1:27017 (DATABASE_URL ใน .env.example)
+
 # ฝั่งเซิร์ฟเวอร์ (terminal 1)
 cd server && npm run dev       # http://localhost:4000
 
@@ -79,6 +87,7 @@ cd server && npx tsc --noEmit -p tsconfig.json   # type ฝั่ง backend
 cd server && bash scripts/smoke-test.sh          # ทดสอบ API 66 ข้อ (ต้องรัน fake-switch ก่อน, ต้องมี python ใน PATH)
 cd server && node scripts/scope-check.mjs        # ทดสอบฟีเจอร์ ทก. ฉบับแก้ไข 32 ข้อ (DB ใหม่ + fake-switch 2 ตัว ดูหัวไฟล์)
 cd server && node scripts/icmp-check.mjs         # สถานะ ICMP+SNMP, Alert, สิทธิ์ Viewer 81 ข้อ (API :4001 + DB + fake-switch 11621/11622 ของตัวเอง ไม่แตะ :4000)
+cd server && node scripts/monitoring-path-check.mjs  # NetMonitor หลุดเองทั้งหมด = Alert เดียว 19 ข้อ (API :4003 + DB + fake-switch 11631/11632 ของตัวเอง)
 cd server && node scripts/ui-check.mjs           # เปิดทุกหน้าใน Chrome headless แล้วรายงานที่พัง
 ```
 
@@ -130,7 +139,12 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - `src/routes/*.ts`: REST API แยกตามหมวด กันสิทธิ์ด้วย `requireOperator` / `requireAdmin` / `requirePermission`
 - `src/services/serialize.ts`: แปลง row เป็น JSON ให้ตรงกับ `src/types/index.ts` เป๊ะ
   **BigInt ต้องไม่หลุดออกไป** (`JSON.stringify` จะ throw)
-- `prisma/schema.prisma`: โครงสร้างตาราง แก้แล้วต้อง `npm run db:push`
+- `prisma/schema.prisma`: โครงสร้าง collection (MongoDB) แก้แล้วต้อง `npm run db:push`
+  ทุก `@id` ต้องมี `@map("_id")`, ห้าม `autoincrement()` (ใช้ `@default(auto()) @db.ObjectId`), ห้าม `$queryRaw` (ใช้ `$runCommandRaw`)
+  `$transaction` ใช้ได้เพราะเป็น replica set — boot จะหยุดพร้อมข้อความถ้าต่อ MongoDB แบบ standalone (`assertReplicaSet()` ใน `src/prisma.ts`)
+- `scripts/sqlite-to-mongo.mjs`: ย้ายข้อมูลจากไฟล์ SQLite รุ่นเก่า (`netmonitor.db`) เข้า MongoDB ครั้งเดียว (ใช้ `node:sqlite`)
+- สคริปต์เทสต์ที่เปิด API ของตัวเอง (`icmp-check`, `monitoring-path-check`) เปิด MongoDB ชั่วคราวผ่าน `scripts/lib/test-mongo.mjs`
+  **ห้ามใช้ `spawnSync` ในสคริปต์เหล่านี้** — mongod เป็นลูกของ process เดียวกัน spawnSync ทำให้ pipe log ของ mongod เต็มแล้วค้างทั้งคู่
 
 ### ฝั่งหน้าเว็บ (`src/`)
 
@@ -200,6 +214,12 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **กัน Alert กระพริบ:** จาก snmp_silent ต้อง ping หาย 2 รอบติดจึงแจ้ง Unreachable (ตัวนับ `pendingUnreachable` อยู่ใน memory);
   offline → snmp_silent ปิด Unreachable แบบเงียบ (`notify:false`) ส่ง "กลับมาปกติ" เฉพาะเมื่อ SNMP กลับมา;
   รอบที่ SNMP อ่านไม่ได้ไม่เขียนสถานะพอร์ต (คงค่าล่าสุดที่อ่านได้ ไม่ให้ Port Down หาย/ไม่ลง UPDOWN ปลอม)
+- **NetMonitor หลุดเอง = Alert เดียว** (ผู้ใช้อนุมัติ 2026-12-09 หลังเจอ Critical 7 ตัวพร้อมกันตอนเปลี่ยน IP เครื่อง):
+  รอบเต็มที่อุปกรณ์ ≥ 2 ตัวไม่ตอบทั้ง ping และ SNMP พร้อมกัน → Critical `Monitoring Path Lost` (host `NetMonitor-Core`) แทน Unreachable รายตัว
+  สถานะยังบันทึกเป็น Offline ตามจริง พอติดต่อได้ ตัวที่ยังล่มจะได้ Alert ของตัวเอง (`monitoringLost` ใน poller.ts, เทสต์ `scripts/monitoring-path-check.mjs`)
+- **Log พอร์ตจาก poller ใช้ป้าย `%NETMON-4-PORT_DOWN` / `%NETMON-5-PORT_UP`** ไม่ใช่ `%LINK-3-UPDOWN` เพราะอุปกรณ์ส่งของจริงมาทาง Syslog แล้ว
+- **ฐานข้อมูล = MongoDB** (ผู้ใช้เลือก 2026-12-10 แทน SQLite; ทก. 2.6.2 เขียนแค่ "Database" ไม่ระบุยี่ห้อ) ต้องเป็น replica set เพราะใช้ transaction
+- **ออนไลน์ด้วยโดเมนฟรีที่ไม่เปลี่ยน** (ผู้ใช้เลือก 2026-12-10): Tailscale Funnel (`*.ts.net`) แทนโดเมน .com ที่ซื้อ; เดิมเลือก Cloudflare Quick Tunnel แต่ URL สุ่มใหม่ทุก restart และไม่รองรับ SSE จึงเปลี่ยน; SSH ระยะไกลผ่าน Tailscale
 - **ไม่มีข้อมูลจำลอง** DB เริ่มว่าง มี seed แค่บัญชี Admin (+ อุปกรณ์ตัวอย่างถ้าตั้ง `SEED_DEVICE_IP`)
 - **เพิ่มอุปกรณ์ได้ 2 ทาง:** ทดสอบ SNMP ผ่าน หรือมีไฟล์ Config อย่างน้อยหนึ่งอย่าง
   (เดิมบังคับต้องมี Config — ผ่อนลงเพราะอุปกรณ์จริงที่ยืนยันตัวตนด้วย SNMP แล้ว
@@ -305,7 +325,8 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   (เข้าพอร์ตหนึ่ง ออกอีกพอร์ตหนึ่ง) เหมาะใช้ดูแนวโน้ม ไม่ใช่ตัวเลข WAN จริง
 - **`npm audit` ฝั่ง server ขึ้น 3 high** มาจาก `deepmerge-ts` ใน Prisma CLI (dev-only, ยังไม่มีเวอร์ชันที่แก้)
   ไม่ได้อยู่ใน path ที่เซิร์ฟเวอร์รันตอน production
-- **SQLite เขียนทีละตัว** เปิด WAL ตอนบูต และเขียนพอร์ตของแต่ละอุปกรณ์ใน transaction เดียว (เดิม `Promise.all` ทำให้ Socket timeout เมื่อ poll หลายตัวพร้อมกัน) งานขนาดคณะไหว ถ้าอุปกรณ์เยอะ (หลายร้อย) ควรย้ายไป PostgreSQL
+- **พอร์ตของแต่ละอุปกรณ์เขียนใน transaction เดียว** (เดิม `Promise.all` ทำให้ Socket timeout เมื่อ poll หลายตัวพร้อมกัน)
+- **Tailscale Funnel ยังไม่ได้ทดลองบน VM จริง:** SSE ผ่าน Funnel ควรใช้ได้ (relay TCP + proxy ในเครื่อง) แต่ยังไม่ยืนยัน ถ้าไม่ผ่าน หน้าเว็บมี interval สำรองทุก `snmpInterval`; แบนด์วิดท์ Funnel ถูกจำกัด (Tailscale ไม่ประกาศตัวเลข)
 - **ภาษาไทยยังไม่ครบทุกหน้า:** ยังมีข้อความภาษาอังกฤษพิมพ์ตรงในหลายหน้า (คำอธิบายใต้หัวข้อ, ป้ายในตาราง)
 - **คู่มือนำเสนอ `docs/NetMonitor_Presentation_Guide.docx` ล้าสมัย:** ยังเขียนว่า Polling 30 วินาที, การ์ด AP บน Dashboard,
   นำเข้า Config แบบ deploy, Viewer ดู Alerts ได้

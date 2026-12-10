@@ -8,3 +8,7 @@ dist/
 # Agent Office activity log (tools/agent-office)
 .claude/activity.jsonl
 .claude/activity.jsonl.1
+
+# Lab configs with real credentials, and local archives (never commit)
+docs/testing/lab-configs/.private/
+docs/testing/lab-configs/*.zip

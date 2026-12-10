@@ -40,7 +40,7 @@ authRouter.post(
     const { identifier, password } = loginSchema.parse(req.body);
     const needle = identifier.trim().toLowerCase();
 
-    // SQLite has no case-insensitive unique lookup across two columns, so compare in JS
+    // No case-insensitive unique lookup across two fields in the schema, so compare in JS
     const candidates = await prisma.user.findMany({
       where: { OR: [{ email: { equals: needle } }, { name: { equals: identifier.trim() } }] },
     });

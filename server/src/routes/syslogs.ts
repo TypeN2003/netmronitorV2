@@ -12,8 +12,8 @@ syslogsRouter.use(requireAuth, requireOperator);
 /**
  * GET /api/syslogs?limit=500&severity=Warning&host=Core-SW-01
  *
- * Entries are written by the collector and by every operator action. A real UDP/514
- * listener that ingests messages straight from the devices is planned for V2.
+ * Entries come from the collector, every operator action and the devices themselves via
+ * the UDP/514 receiver (services/syslog-listener.ts, ทก. 2.3.7.4).
  */
 syslogsRouter.get(
   '/',

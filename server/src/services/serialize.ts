@@ -81,6 +81,14 @@ export const serializeDevice = (device: Device) => ({
   pollEnabled: device.pollEnabled,
   // Whether a write credential exists, never the credential itself
   canWriteSnmp: device.snmpVersion === '3' || Boolean(device.snmpWriteCommunity),
+  // SSH login for config pulls (ทก. 2.3.8.2): the username and whether a password is
+  // stored, never the password or enable secret themselves
+  sshUsername: device.sshUsername ?? undefined,
+  sshPort: device.sshPort,
+  canSsh: Boolean(device.sshUsername && device.sshPassword),
+  hasSshEnableSecret: Boolean(device.sshEnableSecret),
+  sshHostKey: device.sshHostKey ?? undefined,
+  lastSshPullAt: device.lastSshPullAt ?? undefined,
   lastError: device.lastError ?? undefined,
   lastPolledAt: device.lastPolledAt ?? undefined,
   // ICMP + SNMP outcome of the last cycle (ทก. 2.4.2.1-2)

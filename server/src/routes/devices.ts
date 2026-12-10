@@ -64,7 +64,40 @@ export const snmpSchema = z.object({
   snmpV3Context: z.string().max(200).optional(),
 });
 
-const deviceBaseSchema = snmpSchema.extend({
+/**
+ * SSH login for config backups (ทก. 2.3.8.2). Empty password / enable secret = keep the
+ * stored one (the form never receives them back); an empty username removes the login.
+ */
+const sshSchema = z.object({
+  sshUsername: z.string().trim().max(120).optional(),
+  sshPassword: z.string().max(200).optional(),
+  sshPort: z.number().int().min(1).max(65535).optional(),
+  sshEnableSecret: z.string().max(200).optional(),
+  // Forget the recorded host key, after the device was replaced or its key regenerated
+  sshHostKeyReset: z.boolean().optional(),
+});
+
+/** Turns the SSH part of a create/update body into columns. */
+const sshColumns = (input: z.infer<typeof sshSchema>) => {
+  const data: Record<string, string | number | null> = {};
+  if (input.sshUsername !== undefined) {
+    data.sshUsername = input.sshUsername || null;
+    if (!input.sshUsername) {
+      data.sshPassword = null;
+      data.sshEnableSecret = null;
+      data.sshHostKey = null;
+    }
+  }
+  if (input.sshUsername !== '') {
+    if (input.sshPassword) data.sshPassword = input.sshPassword;
+    if (input.sshEnableSecret) data.sshEnableSecret = input.sshEnableSecret;
+  }
+  if (input.sshPort !== undefined) data.sshPort = input.sshPort;
+  if (input.sshHostKeyReset) data.sshHostKey = null;
+  return data;
+};
+
+const deviceBaseSchema = snmpSchema.merge(sshSchema).extend({
   name: z.string().trim().min(1, 'Device name is required').max(120),
   ip: z.string().trim().regex(IPV4, 'Enter a valid IPv4 address'),
   type: z.enum(DEVICE_TYPES),
@@ -261,6 +294,7 @@ devicesRouter.post(
         snmpV3PrivKey: input.snmpV3PrivKey,
         snmpV3Context: input.snmpV3Context,
         pollEnabled: input.pollEnabled ?? true,
+        ...sshColumns(input),
         createdAt: now,
         updatedAt: now,
       },
@@ -381,9 +415,11 @@ devicesRouter.patch(
     }
 
     const now = nowTimestamp();
+    const { sshUsername, sshPassword, sshPort, sshEnableSecret, sshHostKeyReset, ...rest } = input;
+    const ssh = sshColumns({ sshUsername, sshPassword, sshPort, sshEnableSecret, sshHostKeyReset });
     const updated = await prisma.device.update({
       where: { id: device.id },
-      data: { ...input, updatedAt: now },
+      data: { ...rest, ...ssh, updatedAt: now },
     });
 
     // Keep the topology node label and address in step with the inventory
@@ -408,6 +444,17 @@ devicesRouter.patch(
         message: `${authorOf(req.user!)} changed the SNMP settings for this device`,
       });
       void runPollCycle([updated.id]).catch(() => undefined);
+    }
+    if (Object.keys(ssh).length > 0) {
+      await writeLog({
+        severity: 'Notice',
+        host: updated.name,
+        ip: updated.ip,
+        tag: '%NETMON-5-SSH_RECONFIGURED',
+        message:
+          `${authorOf(req.user!)} changed the SSH login for this device` +
+          (sshHostKeyReset ? ' and cleared the recorded host key' : ''),
+      });
     }
 
     events.publish({ type: 'device', at: now, deviceId: updated.id, action: 'updated' });

@@ -46,6 +46,13 @@ export const PHYSICAL_IF_TYPES = new Set([
   69, // fastEtherFX
 ]);
 
+/**
+ * Ethernet-typed interfaces with no jack on the front panel. A Cisco ISR G2 (2911) reports
+ * "Embedded-Service-Engine0/0" and "Backplane-GigabitEthernet0/3" as ethernetCsmacd; the
+ * backplane one is always up at 1 Gbps, so counting it inflated ports-up on the router.
+ */
+export const INTERNAL_IF_DESCR = /^(Embedded-Service-Engine|Backplane-|ucse\d|Bluetooth|StackPort|StackSub)/i;
+
 export const IF_ADMIN_STATUS = { up: 1, down: 2, testing: 3 } as const;
 export const IF_OPER_STATUS = {
   up: 1,
