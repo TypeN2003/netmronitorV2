@@ -6,7 +6,7 @@ import { Lock, KeyRound, Mail, AlertCircle, CheckCircle2, ArrowRight, ArrowLeft 
 
 export const ResetPasswordPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { resetPassword, activeOtpData } = useAuth();
+  const { resetPassword } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
 
@@ -20,13 +20,8 @@ export const ResetPasswordPage: React.FC = () => {
 
   useEffect(() => {
     const emailParam = searchParams.get('email');
-    const otpParam = searchParams.get('otp');
     if (emailParam) setEmail(emailParam);
-    else if (activeOtpData?.email) setEmail(activeOtpData.email);
-
-    if (otpParam) setOtp(otpParam);
-    else if (activeOtpData?.otp) setOtp(activeOtpData.otp);
-  }, [searchParams, activeOtpData]);
+  }, [searchParams]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +90,7 @@ export const ResetPasswordPage: React.FC = () => {
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="admin@netmonitor.internal"
+                  placeholder="name@example.com"
                   className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 font-mono"
                 />
               </div>

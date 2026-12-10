@@ -8,7 +8,7 @@
  * uses, so it exercises everything a genuine alert does: the database row, the event
  * stream, the syslog entry and every notification channel. It is not a mock.
  *
- * Expect several messages in Telegram and in the inbox.
+ * Expect several messages in Telegram.
  */
 import { prisma } from '../src/prisma.js';
 import { raiseAlert, autoResolveAlerts, type AlertSeverity } from '../src/services/alerts.js';
@@ -51,22 +51,16 @@ const main = async (): Promise<void> => {
     `  Telegram : ${settings.telegramEnabled ? 'เปิด' : 'ปิด'}  ` +
       `ส่งตั้งแต่ ${settings.telegramMinSeverity}  คูลดาวน์ ${settings.telegramCooldownMinutes} นาที`
   );
-  console.log(
-    `  Email    : ${settings.emailEnabled ? 'เปิด' : 'ปิด'}  ` +
-      `ส่งตั้งแต่ ${settings.emailMinSeverity}  คูลดาวน์ ${settings.emailCooldownMinutes} นาที  ` +
-      `-> ${settings.emailNotification || '(ไม่ได้ตั้งผู้รับ)'}`
-  );
   console.log();
 
-  // Which levels each channel should actually send, given its minimum
+  // Which levels Telegram should actually send, given its minimum
   const rank: Record<string, number> = { info: 0, warning: 1, critical: 2 };
   const expected = (min: string, severity: AlertSeverity) => rank[severity] >= (rank[min] ?? 0);
 
   console.log('สิ่งที่ควรเกิดขึ้น');
   for (const c of CASES) {
     const tg = settings.telegramEnabled && expected(settings.telegramMinSeverity, c.severity);
-    const em = settings.emailEnabled && expected(settings.emailMinSeverity, c.severity);
-    console.log(`  ${c.severity.padEnd(8)} -> Telegram ${tg ? 'ส่ง' : 'ไม่ส่ง'} | Email ${em ? 'ส่ง' : 'ไม่ส่ง'}`);
+    console.log(`  ${c.severity.padEnd(8)} -> Telegram ${tg ? 'ส่ง' : 'ไม่ส่ง'}`);
   }
   console.log();
 
@@ -88,7 +82,7 @@ const main = async (): Promise<void> => {
     if (id) ids.push(id);
   }
 
-  // Both channels queue their sends; give them room to drain before resolving
+  // Sends are queued; give them room to drain before resolving
   console.log('\nรอให้คิวส่งทำงาน (10 วินาที)...');
   await sleep(10000);
 
@@ -112,8 +106,8 @@ const main = async (): Promise<void> => {
     console.log(`\nเก็บกวาด: ลบ Alert ${alertCount} รายการ และ log ${logCount} รายการ`);
   }
 
-  console.log('\nเสร็จแล้ว ไปดูใน Telegram และกล่องจดหมายได้เลย');
-  console.log('ถ้าช่องทางไหนไม่ได้รับ ให้ดูบรรทัดที่ขึ้นต้นด้วย [telegram] หรือ [email] ใน log ของเซิร์ฟเวอร์');
+  console.log('\nเสร็จแล้ว ไปดูใน Telegram ได้เลย');
+  console.log('ถ้าไม่ได้รับ ให้ดูบรรทัดที่ขึ้นต้นด้วย [telegram] ใน log ของเซิร์ฟเวอร์');
 };
 
 main()

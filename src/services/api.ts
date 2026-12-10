@@ -138,13 +138,6 @@ export interface RegisterResponse extends LoginResponse {
   assignedRole: Role;
 }
 
-export interface ForgotPasswordResponse {
-  success: true;
-  otp: string;
-  expiresAt: number;
-  deliveredBy: 'response';
-}
-
 export interface BootstrapResponse {
   serverTime: string;
   devices: NetworkDevice[];
@@ -317,7 +310,7 @@ export const api = {
       }),
 
     forgotPassword: (email: string) =>
-      request<ForgotPasswordResponse>('/auth/forgot-password', {
+      request<{ success: true }>('/auth/forgot-password', {
         method: 'POST',
         body: { email },
         allowUnauthorized: true,
@@ -493,21 +486,6 @@ export const api = {
         body: input,
       }),
 
-    /** Really sends an email through SMTP and reports what the mail server said. */
-    testEmail: (
-      input: {
-        smtpHost?: string;
-        smtpPort?: number;
-        smtpUser?: string;
-        smtpPassword?: string;
-        emailFrom?: string;
-        emailNotification?: string;
-      } = {}
-    ) =>
-      request<{ ok: boolean; error?: string; hint?: string }>('/settings/test-email', {
-        method: 'POST',
-        body: input,
-      }),
     update: (
       input: Partial<Omit<SystemSettings, 'backupPolicy'>> & { lastGlobalBackup?: string }
     ) => request<SystemSettings>('/settings', { method: 'PATCH', body: input }),

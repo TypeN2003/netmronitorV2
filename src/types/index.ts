@@ -399,23 +399,6 @@ export interface SystemSettings {
   telegramNotifyRecovery?: boolean;
   telegramMinSeverity?: 'info' | 'warning' | 'critical';
   telegramCooldownMinutes?: number;
-  /** Where alert emails are sent. */
-  emailNotification?: string;
-  emailEnabled?: boolean;
-  emailNotifyRecovery?: boolean;
-  emailMinSeverity?: 'info' | 'warning' | 'critical';
-  emailCooldownMinutes?: number;
-  smtpHost?: string;
-  smtpPort?: number;
-  smtpUser?: string;
-  emailFrom?: string;
-  /**
-   * Write-only, like the Telegram token. The API never returns the App Password;
-   * send it empty to keep whatever the server already has.
-   */
-  smtpPassword?: string;
-  /** True when an App Password is stored on the server. */
-  smtpPasswordSet?: boolean;
   sessionTimeoutMinutes?: number;
   backupPolicy?: BackupPolicy;
 }

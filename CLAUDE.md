@@ -19,7 +19,7 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 จำ host key ครั้งแรก (TOFU) แล้วปฏิเสธถ้าเปลี่ยน, รหัส SSH/enable ไม่ถูก serialize; ตั้ง login ที่ แก้ไขอุปกรณ์ → SSH, ปุ่มดึงอยู่หน้า สำรองข้อมูล Config
 **Deploy:** VM1 Ubuntu + systemd (restart เอง) + Tailscale (SSH ระยะไกล + Funnel เปิดเว็บที่ URL ถาวรฟรี `https://netmon-web.<tailnet>.ts.net`, บริการ `netmonitor-url` ส่ง URL เข้า Telegram ทุกครั้งที่บูต)
 คู่มือ `docs/deploy-vm1.md` และ `docs/NetMonitor_Deploy_Guide.pdf`
-ไม่ทำ: RUCKUS One API (Telegram และอีเมลส่งจริงได้แล้ว)
+ไม่ทำ: RUCKUS One API (แจ้งเตือนมีช่องทางเดียวคือ Telegram)
 
 ## Tech stack
 
@@ -30,7 +30,7 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 | Backend / Collector | Node.js + Express (REST API + SSE), zod ตรวจ input, JWT | 2.4.2.3, 2.6.2 |
 | ดึงข้อมูลอุปกรณ์ | SNMP v2c/v3 (`net-snmp`) สำหรับ Router/Switch/Server; ICMP ping (คำสั่ง `ping` ของ OS) สำหรับ AP | 2.3.1, 2.4.2.1–2.4.2.2 |
 | ฐานข้อมูล | MongoDB 8 (replica set 1 ตัว) ผ่าน Prisma 6 — **อย่าอัปเป็น Prisma 7** (ยังไม่รองรับ MongoDB) | 2.6.2 |
-| แจ้งเตือน | Telegram Bot API, อีเมล (nodemailer) | 2.3.7.5, 2.3.11 |
+| แจ้งเตือน | Telegram Bot API | 2.3.7.5, 2.3.11 |
 | ทดสอบ | fake-switch (SNMP agent ปลอม), scope-check, ui-check (Chrome headless), EVE-NG (เมื่อมีเครื่อง) | 2.5.5, 2.7.1.4 |
 
 ## กฎขอบเขต: งานทุกชิ้นต้องตรงกับ ทก.01
@@ -48,7 +48,7 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 | Agent | หน้าที่ | ข้อ ทก. หลัก | แก้โค้ดได้ไหม |
 |---|---|---|---|
 | `lead` | แตกงาน จับคู่กับข้อ ทก. ดูแล `docs/scope-matrix.md` ตรวจรอบสุดท้าย | 2.3, 2.5 | ไม่ (เฉพาะ `docs/`) |
-| `backend-collector` | Express API, SNMP/ICMP poller, Alert, Telegram/อีเมล, Prisma | 2.3.1, 2.3.5, 2.3.7, 2.3.11 | ได้ |
+| `backend-collector` | Express API, SNMP/ICMP poller, Alert, Telegram, Prisma | 2.3.1, 2.3.5, 2.3.7, 2.3.11 | ได้ |
 | `network-integration` | Syslog UDP 514, SSH ดึง Config, นำเข้า/สำรอง Config, Template, SNMP SET พอร์ต/VLAN | 2.3.7.4, 2.3.8 | ได้ |
 | `frontend` | React + Tailwind, สองภาษา, ค้นหา/กรอง, ซ่อนเมนูตามสิทธิ์ | 2.3.2, 2.3.4, 2.3.9, 2.3.10, 2.10 | ได้ |
 | `tester` | เทสต์อัตโนมัติ, แผน lab EVE-NG, ผลทดสอบ + หลักฐานใน `docs/testing/` | 2.3 ทุกข้อ, 2.5.5 | เฉพาะเทสต์/เอกสารทดสอบ |
@@ -225,6 +225,10 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   (เดิมบังคับต้องมี Config — ผ่อนลงเพราะอุปกรณ์จริงที่ยืนยันตัวตนด้วย SNMP แล้ว
   ไม่ควรต้องหาไฟล์ Config มาแปะก่อน)
 
+- **แจ้งเตือนช่องทางเดียว = Telegram** (ผู้ใช้สั่งลบอีเมล/SMTP 2026-12-10; ทก. 2.3.7.5 กำหนดแค่ Telegram) อย่าใส่อีเมลกลับเข้าระบบแจ้งเตือนโดยไม่ถาม
+  **ยกเว้นรหัสลืมรหัสผ่าน** (ผู้ใช้สั่ง 2026-12-10, ทก. 2.3.6.1): ส่งอีเมลข้อความธรรมดาด้วย `services/mailer.ts` ตั้งค่า `SMTP_*` ใน `server/.env` เท่านั้น
+  ห้ามคืน OTP ใน response; ไม่ได้ตั้ง SMTP = ปิดการรีเซ็ตเอง ให้ Admin รีเซ็ตแทน (ยังไม่จำกัดจำนวนครั้งที่ลองรหัส)
+  ตรรกะระดับความรุนแรง/คูลดาวน์/คิวส่งอยู่ใน `services/notify-policy.ts`; อีเมลที่ใช้ล็อกอิน (`User.email`) ไม่เกี่ยว ยังอยู่เหมือนเดิม
 - **ไม่มีผล = ลบ:** ลบช่องตั้งค่าที่ไม่ได้ใช้ไปแล้ว: ชื่อองค์กร, Gateway IP, Timezone, นโยบาย Backup อัตโนมัติ, MFA/2FA, Slack Webhook
 - **ธีมเริ่มต้น = สว่าง**, **ภาษาเริ่มต้น = ไทย**, **หน้าแรก = Login** (ไม่มี auto-login)
 - **SNMP Polling เริ่มต้น 300 วินาที (5 นาที)** เพื่อลด Traffic (ตามผลสัมภาษณ์ใน ทก. 2.4.6)
@@ -253,7 +257,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **Alert ระดับพอร์ต/VLAN ใช้ฟิลด์ `subject`** (เช่นชื่อพอร์ต) กันซ้ำด้วย deviceName+category+subject ทำให้สองพอร์ตหลุด = สอง Alert
 - **Port Down/Recovery แจ้งเฉพาะ "พอร์ตเชื่อมต่อ":** มีเพื่อนบ้าน LLDP/CDP, อยู่ปลายเส้น Topology หรือติ๊ก `monitored` ในหน้าพอร์ต
   พอร์ตเครื่องผู้ใช้ไม่แจ้ง (ไม่งั้นปิดคอมตอนเย็น = Alert วิกฤตทุกวัน) แต่ทุกการเปลี่ยนสถานะยังลง Event Log
-- **ผู้ใช้ทุกบัญชีเข้าสู่ระบบ = ส่ง Telegram/อีเมลทันที** (ทก. 2.3.11.2.1 เขียนแค่ Admin แต่ผู้ใช้เลือกให้แจ้งทุก role)
+- **ผู้ใช้ทุกบัญชีเข้าสู่ระบบ = ส่ง Telegram ทันที** (ทก. 2.3.11.2.1 เขียนแค่ Admin แต่ผู้ใช้เลือกให้แจ้งทุก role)
   ใช้สวิตช์ `notifyAdminLogin` เดิม (ชื่อคอลัมน์คงไว้ ไม่ต้อง migrate) ข้ามตัวกรองระดับและคูลดาวน์ หัวข้อข้อความบอก role
   ล็อกอินผิดและเปลี่ยนรหัสผ่านลง Event Log
 - **กำหนด VLAN ให้พอร์ต = SNMP SET จริง** Cisco ใช้ `vmVlan` อื่น ๆ ใช้ `dot1qPvid` เปลี่ยนแค่ access/native VLAN ไม่แตะ trunk
@@ -279,10 +283,6 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   ตอน dev ไม่มีผลเพราะ Vite เสิร์ฟเอง — **CORS ย้ายไปครอบเฉพาะ `/api`** และอนุญาต origin
   ที่ตรงกับ host ของคำขอเสมอ (เดิมบล็อก origin ของตัวเอง ทำให้ asset ตอบ 500 ตอนเสิร์ฟพอร์ตเดียว
   และจะพังตอน deploy หลัง tunnel ด้วย)
-- **อีเมลส่งจริงแล้ว** (`server/src/services/email.ts` ใช้ `nodemailer` ตั้งค่าสำหรับ Gmail App Password
-  แต่เปลี่ยน host/port ไปใช้ SMTP อื่นได้) ตรรกะที่ใช้ร่วมกับ Telegram (ระดับความรุนแรง, คูลดาวน์, คิวส่ง)
-  อยู่ใน `services/notify-policy.ts` ไม่ได้ copy-paste คูลดาวน์แยก key ต่อช่องทาง
-  จึงตั้งคนละค่าได้ **App Password ไม่ถูก serialize กลับมา** (ว่าง = ใช้ค่าเดิม)
 - **Telegram ส่งจริงแล้ว** (`server/src/services/telegram.ts` ใช้ `fetch` ที่มีใน Node ไม่ต้องลง SDK)
   ผูกกับ `raiseAlert()` และ `autoResolveAlerts()` ตั้งระดับ/คูลดาวน์/ปิดชั่วคราวได้ในหน้าตั้งค่า
   ปุ่ม "ทดสอบ Webhook" ส่งจริงและรายงานสิ่งที่ Telegram ตอบ (เดิมขึ้น toast ว่าสำเร็จโดยไม่ได้ส่งอะไร)

@@ -458,20 +458,6 @@ model Settings {
   // Minutes before the same device+category may send again, so a flapping link
   // cannot turn into a flood of messages
   telegramCooldownMinutes Int    @default(5)
-  // ---- Email (SMTP) ----
-  // emailNotification is the recipient; the rest is how we connect to the mail server.
-  emailNotification     String  @default("")
-  emailEnabled          Boolean @default(false)
-  emailNotifyRecovery   Boolean @default(true)
-  emailMinSeverity      String  @default("warning")
-  emailCooldownMinutes  Int     @default(5)
-  smtpHost              String  @default("smtp.gmail.com")
-  smtpPort              Int     @default(587)
-  smtpUser              String  @default("")
-  // Gmail App Password. Never serialized back to the browser.
-  smtpPassword          String  @default("")
-  // Shown as the sender; defaults to smtpUser when empty
-  emailFrom             String  @default("")
   sessionTimeoutMinutes Int     @default(30)
   lastGlobalBackup      String?
 }

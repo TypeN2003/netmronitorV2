@@ -177,7 +177,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<WEB_IP>:4000/api/devices/<id>/
 | # | ทำอะไร (บนอุปกรณ์ lab) | ผลที่คาด: status / statusReason | Alert ที่คาด | ทก. |
 |---|---|---|---|---|
 | L1 | `no snmp-server community NetMon-RO` และ `no snmp-server community NetMon-RW` (หรือ `no snmp-server`) | `warning` / `snmp_silent`, icmp.alive=true, snmp.ok=false | Warning "SNMP Not Responding" (ครั้งเดียว ไม่ซ้ำทุกรอบ) | 2.3.5.1.1, 2.3.11.3.1 |
-| L2 | คืน community (L1) → รอ 1 รอบ | `online` / `ok` | Alert L1 ถูก resolve, Event Log `DEVICE_RECOVERED`, Telegram/อีเมล "กลับสู่ปกติ" | 2.3.11.1.2 |
+| L2 | คืน community (L1) → รอ 1 รอบ | `online` / `ok` | Alert L1 ถูก resolve, Event Log `DEVICE_RECOVERED`, Telegram "กลับสู่ปกติ" | 2.3.11.1.2 |
 | L3 | `interface Gi0/0` → `shutdown` (ทำจาก console ของ EVE-NG) หรือ Stop node | `offline` / `icmp_timeout` | Critical "Device Unreachable" ทันทีในรอบแรก (ถ้าก่อนหน้าเป็น online); ถ้าก่อนหน้าเป็น `snmp_silent` ต้องหลุด 2 รอบติดกัน | 2.3.11.1.1, 2.3.11.3.2 |
 | L4 | `no shutdown` (L3) | `online` / `ok` | "Device Unreachable" resolve + แจ้ง Recovery | 2.3.11.1.2 |
 | L5 | บล็อก ICMP: `ip access-list extended MGMT-IN` / `deny icmp any any echo` / `permit ip any any` แล้ว `interface Gi0/0` / `ip access-group MGMT-IN in` | `online` / `icmp_blocked`, icmp.alive=false, snmp.ok=true | ไม่มี Alert, มี Event Log `STATUS_CHANGE` | 2.3.5.1.1 |
@@ -216,7 +216,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<WEB_IP>:4000/api/devices/<id>/
 | 2.3.11.1.3 CPU/RAM เกินเกณฑ์ | ลดเกณฑ์ในหน้าตั้งค่าให้ต่ำกว่าค่าปัจจุบัน (เช่น CPU 1%) | ได้ |
 | 2.3.11.1.4 Traffic พอร์ต/VLAN เกินเกณฑ์ | ลดเกณฑ์ `portUtilThreshold` / `vlanTrafficThresholdMbps` | ได้ |
 | 2.3.11.1.5 AP Up/Down | Stop/Start VPCS ที่แทน AP | ได้ |
-| 2.3.11.2.1 แจ้งเตือนเข้าสู่ระบบ | ล็อกอินแล้วดู Telegram/อีเมล | ได้ (ไม่ขึ้นกับ lab) |
+| 2.3.11.2.1 แจ้งเตือนเข้าสู่ระบบ | ล็อกอินแล้วดู Telegram | ได้ (ไม่ขึ้นกับ lab) |
 | 2.4.6 ภาระ traffic จาก poll | `monitor capture` / Wireshark บนลิงก์ pnet0 นับแพ็กเก็ต SNMP+ICMP ต่อรอบ (ICMP ต้องเป็น 1 echo/อุปกรณ์/รอบ) | ได้ |
 | 2.4.6 รองรับ 20/50 อุปกรณ์ | lab 7–8 โหนดไม่พอ ใช้ fake-switch หลายตัวร่วม | บางส่วน |
 | Syslog UDP 514, ดึง Config ผ่าน SSH | config เตรียมไว้แล้ว (ข้อ 2) แต่ฟีเจอร์ฝั่งเว็บยังไม่ทำ | ยังทดสอบไม่ได้ |

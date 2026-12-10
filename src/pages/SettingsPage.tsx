@@ -22,7 +22,6 @@ import {
   Shield,
   AlertTriangle,
   Activity,
-  Mail,
   XCircle,
   Info,
 } from 'lucide-react';
@@ -47,14 +46,6 @@ export const SettingsPage: React.FC = () => {
   // The bot token never comes back from the server, so the field starts blank and
   // only a non-empty value replaces what is stored.
   const [telegramToken, setTelegramToken] = useState('');
-  // Like the bot token, the App Password never comes back from the server
-  const [smtpPassword, setSmtpPassword] = useState('');
-  const [isTestingEmail, setIsTestingEmail] = useState(false);
-  const [emailTestResult, setEmailTestResult] = useState<{
-    ok: boolean;
-    error?: string;
-    hint?: string;
-  } | null>(null);
   const [isTestingTelegram, setIsTestingTelegram] = useState(false);
   const [telegramTestResult, setTelegramTestResult] = useState<{
     ok: boolean;
@@ -93,36 +84,6 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  /**
-   * Really sends an email and reports what the mail server said.
-   *
-   * Credentials typed into the form are sent along, so they can be checked before
-   * being saved. SMTP refusing is a normal outcome, not an error: the endpoint
-   * answers 200 with `ok: false` and the reason.
-   */
-  const handleTestEmail = async () => {
-    setEmailTestResult(null);
-    setIsTestingEmail(true);
-    try {
-      const result = await api.settings.testEmail({
-        smtpHost: formData.smtpHost?.trim() || undefined,
-        smtpPort: formData.smtpPort || undefined,
-        smtpUser: formData.smtpUser?.trim() || undefined,
-        smtpPassword: smtpPassword.trim() || undefined,
-        emailFrom: formData.emailFrom?.trim() || undefined,
-        emailNotification: formData.emailNotification?.trim() || undefined,
-      });
-      setEmailTestResult(result);
-    } catch (error) {
-      setEmailTestResult({
-        ok: false,
-        error: error instanceof Error ? error.message : t('emailTestFailed'),
-      });
-    } finally {
-      setIsTestingEmail(false);
-    }
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError(null);
@@ -133,11 +94,9 @@ export const SettingsPage: React.FC = () => {
       ...generalSettings,
       // Empty means "keep the stored token"
       ...(telegramToken.trim() ? { telegramBotToken: telegramToken.trim() } : {}),
-      ...(smtpPassword.trim() ? { smtpPassword: smtpPassword.trim() } : {}),
     });
     if (res.success) {
       setTelegramToken('');
-      setSmtpPassword('');
     }
     setIsSaving(false);
     if (!res.success) {
@@ -676,175 +635,6 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* ---- Email over SMTP ---- */}
-              <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-cyan-500" />
-                    {t('emailSectionTitle')}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleTestEmail}
-                    disabled={isTestingEmail}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-800 dark:text-slate-200 text-xs font-medium border border-slate-200 dark:border-slate-700"
-                  >
-                    <Send className={`w-3 h-3 text-cyan-500 ${isTestingEmail ? 'animate-pulse' : ''}`} />
-                    <span>{isTestingEmail ? t('emailTesting') : t('emailTestButton')}</span>
-                  </button>
-                </div>
-
-                {emailTestResult && (
-                  <div
-                    className={`p-3 rounded-lg border text-[11px] flex items-start gap-2 ${
-                      emailTestResult.ok
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                        : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300'
-                    }`}
-                  >
-                    {emailTestResult.ok ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-500" />
-                    ) : (
-                      <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-500" />
-                    )}
-                    <span className="leading-relaxed">
-                      <span className="font-semibold block">
-                        {emailTestResult.ok ? t('emailTestOk') : t('emailTestFailed')}
-                      </span>
-                      {emailTestResult.error}
-                      {emailTestResult.hint && <span className="block mt-1 opacity-90">{emailTestResult.hint}</span>}
-                    </span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                      {t('emailAlertsTo')}
-                    </label>
-                    <input
-                      type="email"
-                      value={formData.emailNotification}
-                      onChange={e => setFormData({ ...formData, emailNotification: e.target.value })}
-                      placeholder="noc-alerts@kmutnb.ac.th"
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                      {t('smtpUser')}
-                    </label>
-                    <input
-                      type="email"
-                      autoComplete="off"
-                      value={formData.smtpUser ?? ''}
-                      onChange={e => setFormData({ ...formData, smtpUser: e.target.value })}
-                      placeholder="yourname@gmail.com"
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                    {t('smtpPassword')}
-                  </label>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={smtpPassword}
-                    onChange={e => setSmtpPassword(e.target.value)}
-                    placeholder={formData.smtpPasswordSet ? t('telegramTokenStored') : 'xxxx xxxx xxxx xxxx'}
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">{t('smtpPasswordHint')}</p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                      {t('smtpHost')}
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.smtpHost ?? ''}
-                      onChange={e => setFormData({ ...formData, smtpHost: e.target.value })}
-                      placeholder="smtp.gmail.com"
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                      {t('smtpPort')}
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.smtpPort ?? 587}
-                      onChange={e => setFormData({ ...formData, smtpPort: parseInt(e.target.value) || 587 })}
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                    />
-                    <p className="text-[11px] text-slate-400 mt-1">{t('smtpPortHint')}</p>
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
-                      {t('emailMinSeverity')}
-                    </label>
-                    <select
-                      value={formData.emailMinSeverity ?? 'warning'}
-                      onChange={e =>
-                        setFormData({
-                          ...formData,
-                          emailMinSeverity: e.target.value as 'info' | 'warning' | 'critical',
-                        })
-                      }
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white focus:outline-none"
-                    >
-                      <option value="info">{t('severityInfoUp')}</option>
-                      <option value="warning">{t('severityWarningUp')}</option>
-                      <option value="critical">{t('severityCriticalOnly')}</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-5">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.emailEnabled ?? false}
-                      onChange={e => setFormData({ ...formData, emailEnabled: e.target.checked })}
-                      className="w-3.5 h-3.5 text-cyan-500 rounded border-slate-300 dark:border-slate-600 focus:ring-0"
-                    />
-                    <span className="text-slate-600 dark:text-slate-400">{t('emailEnabled')}</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.emailNotifyRecovery ?? true}
-                      onChange={e => setFormData({ ...formData, emailNotifyRecovery: e.target.checked })}
-                      className="w-3.5 h-3.5 text-cyan-500 rounded border-slate-300 dark:border-slate-600 focus:ring-0"
-                    />
-                    <span className="text-slate-600 dark:text-slate-400">{t('telegramNotifyRecovery')}</span>
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-600 dark:text-slate-400">{t('telegramCooldown')}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={1440}
-                      value={formData.emailCooldownMinutes ?? 5}
-                      onChange={e =>
-                        setFormData({ ...formData, emailCooldownMinutes: parseInt(e.target.value) || 0 })
-                      }
-                      className="w-20 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-lg bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-800 text-cyan-900 dark:text-cyan-300 text-[11px] flex items-start gap-2">
-                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-cyan-500" />
-                  <span className="leading-relaxed">{t('gmailAppPasswordHint')}</span>
-                </div>
-              </div>
             </div>
           </div>
 

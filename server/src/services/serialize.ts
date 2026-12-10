@@ -420,7 +420,7 @@ export const serializeBackup = (backup: Backup) => ({
 /**
  * Settings as a Viewer may see them: only what Viewer pages read (Dashboard Warning split
  * by CPU / Memory, Devices status colours, the refresh interval in NetworkDataContext).
- * Notification targets (chat id, mailbox, SMTP host / user) stay with Admin / Engineer.
+ * Notification targets (Telegram chat id) stay with Admin / Engineer.
  */
 export const serializeSettingsForRole = (settings: Settings, role: string) =>
   role === 'Admin' || role === 'Engineer'
@@ -453,17 +453,6 @@ export const serializeSettings = (settings: Settings) => ({
   telegramNotifyRecovery: settings.telegramNotifyRecovery,
   telegramMinSeverity: settings.telegramMinSeverity,
   telegramCooldownMinutes: settings.telegramCooldownMinutes,
-  emailNotification: settings.emailNotification,
-  emailEnabled: settings.emailEnabled,
-  emailNotifyRecovery: settings.emailNotifyRecovery,
-  emailMinSeverity: settings.emailMinSeverity,
-  emailCooldownMinutes: settings.emailCooldownMinutes,
-  smtpHost: settings.smtpHost,
-  smtpPort: settings.smtpPort,
-  smtpUser: settings.smtpUser,
-  emailFrom: settings.emailFrom,
-  // The Gmail App Password is a credential: the UI only learns whether one is stored
-  smtpPasswordSet: Boolean(settings.smtpPassword.trim()),
   sessionTimeoutMinutes: settings.sessionTimeoutMinutes,
   backupPolicy: { lastGlobalBackup: settings.lastGlobalBackup ?? undefined },
 });

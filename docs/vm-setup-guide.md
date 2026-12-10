@@ -35,7 +35,7 @@
 - **อุปกรณ์ทุกตัวตอบ SNMP ให้ทั้งวง `10.10.99.0/24`** (`access-list 10`) แต่**ส่ง Syslog ไปที่ `10.10.99.100` ที่เดียว** (`logging host`)
   ให้ VM1 ใช้ .100 จึงได้ทั้ง SNMP และ Syslog โดยไม่ต้องแก้อุปกรณ์ ส่วนเครื่องโฮสต์ย้ายไปใช้ `10.10.99.101` (ยัง SNMP/SSH ได้ แต่ไม่ได้รับ Syslog)
   อุปกรณ์ที่ใส่ config รุ่นแรกไว้ยังอนุญาตแค่ .100 ดูคำสั่งอัปเดตใน [lab-configs/README.md ข้อ 2](testing/lab-configs/README.md)
-- **VM1 มีการ์ดสองใบ:** ใบแรกคุยกับอุปกรณ์ในแล็บ ใบที่สองออกอินเทอร์เน็ต (Cloudflare, Telegram, อีเมล)
+- **VM1 มีการ์ดสองใบ:** ใบแรกคุยกับอุปกรณ์ในแล็บ ใบที่สองออกอินเทอร์เน็ต (Cloudflare, Telegram)
   ไม่ต้องพึ่ง WAN ของ RTR1 ถ้าเน็ตคณะที่ต่อ RTR1 ใช้ไม่ได้ เว็บก็ยังออนไลน์ได้
 - **VM2 อยู่ VLAN 20 (SERVER)** เหมือนเซิร์ฟเวอร์จริงในคณะ: NetMonitor ต้อง route ผ่าน CSW1 ไปหา
   ถ้าไม่มีการ์ด LAN ใบที่ 2 ดูทางเลือก B ในข้อ 3.1
@@ -199,7 +199,7 @@ sudo -u netmonitor npx prisma generate
 sudo -u netmonitor npx prisma db push      # ปรับตารางให้ตรง schema ล่าสุด ไม่ลบข้อมูล
 ```
 บัญชีผู้ใช้ย้ายมาด้วย (รหัสเดิม) แต่ทุกคนต้องล็อกอินใหม่เพราะ `JWT_SECRET` เปลี่ยน
-ไฟล์ DB เก็บ SNMP community, รหัส SNMPv3, รหัส SSH, Bot token และรหัสอีเมล**เป็นข้อความธรรมดา** ให้ถือเป็นไฟล์ลับ อย่า commit และลบออกจาก `/tmp` หลังย้าย
+ไฟล์ DB เก็บ SNMP community, รหัส SNMPv3, รหัส SSH และ Bot token **เป็นข้อความธรรมดา** ให้ถือเป็นไฟล์ลับ อย่า commit และลบออกจาก `/tmp` หลังย้าย
 
 ### 2.7 Build และลองรัน
 
@@ -460,7 +460,7 @@ ufw ของ Ubuntu ตอบ ping อยู่แล้ว (ICMP echo อน�
 | S2 | `stress-ng --cpu 0 --timeout 600` | สถานะ Warning (thresholds) + Alert CPU เกินเกณฑ์ (ลดเกณฑ์ในหน้าตั้งค่าได้ถ้า VM มีหลายคอร์) | Ctrl+C / รอหมดเวลา → Alert ปิดเอง | 2.3.11.1.3 |
 | S3 | `sudo systemctl stop snmpd` | Warning `snmp_silent` + Alert "SNMP Not Responding" ครั้งเดียว | `sudo systemctl start snmpd` → Online + Recovery | 2.3.5.1.1, 2.3.11.3.1, 2.3.11.1.2 |
 | S4 | `sudo iptables -I INPUT -p icmp --icmp-type echo-request -j DROP` | Online ป้าย `icmp_blocked` ไม่มี Alert | `sudo iptables -D INPUT -p icmp --icmp-type echo-request -j DROP` | 2.3.5.1.1 |
-| S5 | ปิด VM (Power Off) หรือถอดการ์ดใน VM Settings | Offline + Critical "Device Unreachable" | เปิด VM → Online + Recovery (Telegram/อีเมลถ้าตั้งไว้) | 2.3.11.1.1–2.3.11.1.2, 2.3.11.3.2 |
+| S5 | ปิด VM (Power Off) หรือถอดการ์ดใน VM Settings | Offline + Critical "Device Unreachable" | เปิด VM → Online + Recovery (Telegramถ้าตั้งไว้) | 2.3.11.1.1–2.3.11.1.2, 2.3.11.3.2 |
 | S6 | S3 ค้างไว้ แล้วทำ S5 | รอบแรก `ICMP_MISS` ใน Event Log ไม่มี Alert ใหม่; รอบที่สอง Critical "Device Unreachable" | เปิด VM แล้ว start snmpd | 2.3.11.1.1 |
 | S7 | `logger -p user.err "disk test"` | Event Log มีแถว host `srv-test01` ระดับ Error | – | 2.3.7.4 |
 | S8 | – | Topology: เส้น CSW1 `Gi1/0/13` ↔ srv-test01 `ens33` (จาก LLDP) | – | 2.3.4.3 |
