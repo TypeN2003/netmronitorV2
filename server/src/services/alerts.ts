@@ -4,7 +4,6 @@ import { nowTimestamp } from '../utils/time.js';
 import { events } from './events.js';
 import { writeLog } from './logs.js';
 import { notifyAlert, notifyRecovery } from './telegram.js';
-import { emailAlert, emailRecovery } from './email.js';
 
 /** The three levels the Alerts page renders. Syslog severities are a separate scale. */
 export type AlertSeverity = 'critical' | 'warning' | 'info';
@@ -103,7 +102,6 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
     timestamp: alert.timestamp,
   };
   void notifyAlert(payload);
-  void emailAlert(payload);
 
   return alert.id;
 };
@@ -113,7 +111,7 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
  * again or drops back under the CPU threshold.
  *
  * `subject` narrows it to one port / VLAN; leave it out for the device-level alert.
- * `options.notify: false` closes the alert without the "back to normal" Telegram / email,
+ * `options.notify: false` closes the alert without the "back to normal" Telegram message,
  * for a partial recovery (e.g. ping answers again but SNMP is still silent).
  */
 export const autoResolveAlerts = async (
@@ -163,7 +161,6 @@ export const autoResolveAlerts = async (
   };
   if (options.notify !== false) {
     void notifyRecovery(recovery);
-    void emailRecovery(recovery);
   }
 
   return open.length;

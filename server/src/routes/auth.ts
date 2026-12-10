@@ -12,7 +12,6 @@ import { DEFAULT_PERMISSIONS } from '../services/permissions.js';
 import { writeLog } from '../services/logs.js';
 import { getSettings } from '../services/settings.js';
 import { notifySecurityEvent } from '../services/telegram.js';
-import { emailSecurityEvent } from '../services/email.js';
 
 export const authRouter = Router();
 
@@ -82,7 +81,7 @@ authRouter.post(
 
     // ทก. 2.3.11.2.1: tell the team the moment an account is used. The ทก. names
     // administrator accounts; the team chose to be told about every role.
-    // Fire and forget, so a slow Telegram or SMTP server never delays the sign-in.
+    // Fire and forget, so a slow Telegram API never delays the sign-in.
     // (The setting kept its original column name, notifyAdminLogin.)
     if ((await getSettings()).notifyAdminLogin) {
       const rows: Array<[string, string]> = [
@@ -95,7 +94,6 @@ authRouter.post(
       // The heading names the role so an Admin sign-in stands out in the chat
       const heading = `ผู้ใช้เข้าสู่ระบบ (${updated.role})`;
       void notifySecurityEvent(heading, rows);
-      void emailSecurityEvent(heading, rows);
     }
 
     res.json({

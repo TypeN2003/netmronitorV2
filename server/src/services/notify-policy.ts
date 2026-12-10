@@ -1,11 +1,8 @@
 import type { AlertSeverity } from './alerts.js';
 
 /**
- * Rules every notification channel shares.
- *
- * Telegram and email each have their own credentials and their own enable switch,
- * but "is this severe enough to send?" and "have we already said this recently?"
- * work the same way, so they live here rather than being copied per channel.
+ * Notification rules: "is this severe enough to send?" and "have we already said
+ * this recently?", kept apart from the Telegram transport.
  */
 
 /** Severity as an order, so a channel can require "this level or worse". */
@@ -18,8 +15,8 @@ export const meetsMinimumSeverity = (severity: AlertSeverity, minimum: string): 
  * When each channel last said something about a given device and category.
  *
  * A link that flaps would otherwise notify on every transition. The key includes the
- * channel, so turning Telegram's cooldown up does not silence email. Kept in memory
- * on purpose: after a restart the first event of each kind is worth announcing again.
+ * channel. Kept in memory on purpose: after a restart the first event of each kind
+ * is worth announcing again.
  */
 const lastSentAt = new Map<string, number>();
 
@@ -41,9 +38,7 @@ export const markSent = (key: string): void => {
 /**
  * Serialise one channel's sends.
  *
- * A poll cycle can finish several alerts at once, and both Telegram and SMTP dislike
- * bursts. Each channel gets its own queue so a slow mail server cannot delay a
- * Telegram message.
+ * A poll cycle can finish several alerts at once, and Telegram dislikes bursts.
  */
 export const createSendQueue = (gapMs: number) => {
   let queue: Promise<unknown> = Promise.resolve();
@@ -73,11 +68,4 @@ export const SEVERITY_TH: Record<AlertSeverity, string> = {
   critical: 'วิกฤต',
   warning: 'เตือน',
   info: 'ข้อมูล',
-};
-
-/** Colour per severity, used by the HTML email. */
-export const SEVERITY_COLOR: Record<AlertSeverity, string> = {
-  critical: '#c0392b',
-  warning: '#e67e22',
-  info: '#2980b9',
 };
