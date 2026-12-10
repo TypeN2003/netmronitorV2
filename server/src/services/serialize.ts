@@ -199,6 +199,7 @@ export const serializePort = (port: Port) => ({
   vlan: port.vlan,
   vlanName: port.vlanName,
   poeWatts: port.poeWatts,
+  poeStatus: port.poeStatus ?? undefined,
   inTrafficMbps: port.inTrafficMbps,
   outTrafficMbps: port.outTrafficMbps,
   errorDiscards: port.errorDiscards,
@@ -209,6 +210,10 @@ export const serializePort = (port: Port) => ({
   neighborName: port.neighborName ?? undefined,
   neighborPort: port.neighborPort ?? undefined,
   monitored: port.monitored,
+  manualFault: port.manualFault === true,
+  manualFaultNote: port.manualFaultNote ?? undefined,
+  manualFaultBy: port.manualFaultBy ?? undefined,
+  manualFaultAt: port.manualFaultAt ?? undefined,
 });
 
 export const serializeVlan = (vlan: Vlan) => ({

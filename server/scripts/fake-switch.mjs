@@ -3,6 +3,7 @@
  *
  *   node scripts/fake-switch.mjs [port] [community] [--name N] [--peer N] [--peer-port P]
  *                                [--temp C] [--flap SECONDS] [--ports N] [--uplinks M]
+ *                                [--model 2960]
  *
  * Modelled on a Cisco C9200L-24T-4X: 24 copper ports GigabitEthernet1/0/1-24 and four
  * 10G SFP+ uplinks TenGigabitEthernet1/1/1-4.
@@ -15,6 +16,10 @@
  *                Port Down / Recovery alerts
  *   --ports      copper ports (default 24; 48 for a 48-port model)
  *   --uplinks    SFP+ uplinks (default 4)
+ *   --model 2960 a Catalyst WS-C2960-48PST-L instead: FastEthernet0/1-48 with PoE and two
+ *                GigabitEthernet0/1-2 uplinks. Serves the Cisco PoE table (milliwatts per
+ *                port, indexed group.port = 1.1-1.48) so the PoE column can be tested.
+ *                Fa0/1 and the uplink Gi0/1 share PoE key 1.1, like the real switch.
  *
  * Copper port 8 has a failing cable (CRC errors) and a few ports are unplugged, like a
  * real access switch. The first uplink is connected; the other uplinks are empty cages.
@@ -46,8 +51,9 @@ const peerName = flag('peer', 'Lab-Dist-SW-01');
 const peerPort = flag('peer-port', 'TenGigabitEthernet1/1/1');
 const temperature = Number(flag('temp', 44));
 const flapSeconds = Number(flag('flap', 0));
-const COPPER = Math.max(1, Number(flag('ports', 24)) || 24);
-const UPLINKS = Math.max(0, Number(flag('uplinks', 4)));
+const IS_2960 = flag('model', '') === '2960';
+const COPPER = Math.max(1, Number(flag('ports', IS_2960 ? 48 : 24)) || (IS_2960 ? 48 : 24));
+const UPLINKS = Math.max(0, Number(flag('uplinks', IS_2960 ? 2 : 4)));
 
 const O = snmp.ObjectType;
 const MA = snmp.MaxAccess;
@@ -93,8 +99,11 @@ scalar(
   'sysDescr',
   '1.3.6.1.2.1.1.1',
   O.OctetString,
-  'Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.09.03a, ' +
-    'RELEASE SOFTWARE (fc1), Copyright (c) 1986-2023 by Cisco Systems, Inc.'
+  IS_2960
+    ? 'Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11, ' +
+        'RELEASE SOFTWARE (fc3), Copyright (c) 1986-2017 by Cisco Systems, Inc.'
+    : 'Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.09.03a, ' +
+        'RELEASE SOFTWARE (fc1), Copyright (c) 1986-2023 by Cisco Systems, Inc.'
 );
 // A Cisco enterprise sysObjectID (1.3.6.1.4.1.9.x), so the collector picks the Cisco MIBs
 scalar('sysObjectID', '1.3.6.1.2.1.1.2', O.OID, '1.3.6.1.4.1.9.1.2494');
@@ -130,12 +139,14 @@ const ACCESS_VLANS = [10, 11, 12, 13, 14, 15, 20];
 const describe = (i) => {
   if (i > COPPER) {
     const n = i - COPPER;
-    return { name: `TenGigabitEthernet1/1/${n}`, speedMbps: n === 1 ? 10000 : 0, up: n === 1, vlan: 1, uplink: true };
+    return IS_2960
+      ? { name: `GigabitEthernet0/${n}`, speedMbps: n === 1 ? 1000 : 0, up: n === 1, vlan: 1, uplink: true }
+      : { name: `TenGigabitEthernet1/1/${n}`, speedMbps: n === 1 ? 10000 : 0, up: n === 1, vlan: 1, uplink: true };
   }
   const up = !UNPLUGGED.has(i);
   return {
-    name: `GigabitEthernet1/0/${i}`,
-    speedMbps: up ? 1000 : 0,
+    name: IS_2960 ? `FastEthernet0/${i}` : `GigabitEthernet1/0/${i}`,
+    speedMbps: up ? (IS_2960 ? 100 : 1000) : 0,
     up,
     vlan: i === 8 ? 20 : ACCESS_VLANS[(i - 1) % ACCESS_VLANS.length],
     uplink: false,
@@ -386,8 +397,56 @@ table(
   ],
   ['entPhysicalIndex'],
   // class 3 = chassis, which is the row the collector reads for model and firmware
-  [[1, 3, '17.09.03a', 'FOC2448L0AB', `C9200L-${COPPER}T-${UPLINKS}X-E`]]
+  [
+    IS_2960
+      ? [1, 3, '15.0(2)SE11', 'FOC1652Z1QX', 'WS-C2960-48PST-L']
+      : [1, 3, '17.09.03a', 'FOC2448L0AB', `C9200L-${COPPER}T-${UPLINKS}X-E`],
+  ]
 );
+
+// ---------------------------------------------------------------- PoE (2960 PoE model only)
+
+if (IS_2960) {
+  // CISCO-POWER-ETHERNET-EXT-MIB cpeExtPsePortTable, indexed group.port (1.1 - 1.48):
+  // column 9 = milliwatts drawn. IP phones ~6 W, access points ~13-15 W, empty ports 0.
+  /** Every 10th port has PoE turned off on the switch ("power inline never") */
+  const poeOff = (i) => i % 10 === 0;
+  const poeMilliwatts = (i) => {
+    const p = ports[i - 1];
+    if (!p || !p.up || poeOff(i)) return 0;
+    if (i % 6 === 0) return 12800 + (i % 5) * 500; // access point
+    if (i % 3 === 0) return 5900 + (i % 4) * 200; // IP phone
+    return 0; // a PC: link up but draws no power
+  };
+  table(
+    'cpeExtPsePortTable',
+    '1.3.6.1.4.1.9.9.402.1.2.1',
+    [
+      { number: 1, name: 'pseGroup', type: O.Integer },
+      { number: 2, name: 'psePort', type: O.Integer },
+      { number: 9, name: 'cpeExtPsePortPwrConsumption', type: O.Gauge },
+    ],
+    ['pseGroup', 'psePort'],
+    Array.from({ length: COPPER }, (_, k) => [1, k + 1, poeMilliwatts(k + 1)])
+  );
+  // POWER-ETHERNET-MIB pethPsePortTable (RFC 3621), same group.port index:
+  // adminEnable 1 true / 2 false; detection 1 disabled, 2 searching, 3 deliveringPower
+  table(
+    'pethPsePortTable',
+    '1.3.6.1.2.1.105.1.1.1',
+    [
+      { number: 1, name: 'pethPsePortGroupIndex', type: O.Integer },
+      { number: 2, name: 'pethPsePortIndex', type: O.Integer },
+      { number: 3, name: 'pethPsePortAdminEnable', type: O.Integer },
+      { number: 6, name: 'pethPsePortDetectionStatus', type: O.Integer },
+    ],
+    ['pethPsePortGroupIndex', 'pethPsePortIndex'],
+    Array.from({ length: COPPER }, (_, k) => {
+      const i = k + 1;
+      return [1, i, poeOff(i) ? 2 : 1, poeOff(i) ? 1 : poeMilliwatts(i) > 0 ? 3 : 2];
+    })
+  );
+}
 
 // ---------------------------------------------------------------- LLDP-MIB
 
@@ -433,7 +492,7 @@ if (flapSeconds > 0) {
   }, flapSeconds * 1000);
 }
 
-console.log(`[fake-switch] ${sysName} answering SNMP v2c on udp/${port}, community "${community}"`);
+console.log(`[fake-switch] ${sysName} answering SNMP v2c on udp/${port}, community "${community}"${IS_2960 ? ' (WS-C2960-48PST-L, PoE)' : ''}`);
 console.log(`[fake-switch] LLDP: ${uplink.name} <-> ${peerName} ${peerPort}; temperature ${temperature}°C`);
 if (flapSeconds > 0) console.log(`[fake-switch] flapping ${uplink.name} every ${flapSeconds}s`);
 console.log(

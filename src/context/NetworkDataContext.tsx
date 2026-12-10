@@ -143,6 +143,7 @@ interface NetworkDataContextType {
   togglePortState: (deviceId: string, portId: number) => Promise<ActionResult>;
   setPortVlan: (deviceId: string, portId: number, vlan: number) => Promise<ActionResult>;
   setPortMonitored: (deviceId: string, portId: number, monitored: boolean) => Promise<ActionResult>;
+  setPortManualFault: (deviceId: string, portId: number, manualFault: boolean, note?: string) => Promise<ActionResult>;
   addVlan: (vlan: Parameters<typeof api.vlans.create>[0]) => Promise<ActionResult>;
   updateVlan: (id: number, input: Parameters<typeof api.vlans.update>[1]) => Promise<ActionResult>;
   saveVlanRule: (input: VlanRuleInput, id?: string) => Promise<ActionResult & { placed?: number }>;
@@ -657,6 +658,20 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
+  const setPortManualFault = async (
+    deviceId: string,
+    portId: number,
+    manualFault: boolean,
+    note?: string
+  ): Promise<ActionResult> => {
+    try {
+      replacePort(deviceId, await api.ports.setManualFault(deviceId, portId, manualFault, note));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describe(error) };
+    }
+  };
+
   const addVlan: NetworkDataContextType['addVlan'] = async vlan => {
     try {
       const created = await api.vlans.create(vlan);
@@ -1030,6 +1045,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
         togglePortState,
         setPortVlan,
         setPortMonitored,
+        setPortManualFault,
         addVlan,
         updateVlan,
         saveVlanRule,

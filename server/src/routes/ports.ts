@@ -11,6 +11,7 @@ import { targetFromDevice } from '../snmp/target.js';
 import { withSnmp } from '../snmp/client.js';
 import { CISCO, IF_ADMIN_STATUS, IF_MIB, Q_BRIDGE } from '../snmp/oids.js';
 import { env } from '../env.js';
+import { nowTimestamp } from '../utils/time.js';
 import type { Device } from '@prisma/client';
 
 export const portsRouter = Router();
@@ -163,6 +164,44 @@ portsRouter.patch(
       ip: device.ip,
       tag: '%NETMON-6-PORT_MONITOR',
       message: `${authorOf(req.user!)} ${monitored ? 'started' : 'stopped'} alerting on link changes of ${port.name}`,
+    });
+    res.json(serializePort(updated));
+  })
+);
+
+/**
+ * PATCH /api/ports/:deviceId/:portId/manual-fault
+ *
+ * Mark a port as broken by hand (ทก. 2.10.1.5). SNMP only sees CRC errors and
+ * err-disabled; a jack with a broken latch or dead pins just reads "down", the same as
+ * an unplugged one. The mark is kept until a person clears it; polls never touch it.
+ */
+portsRouter.patch(
+  '/:deviceId/:portId/manual-fault',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const { manualFault, note } = z
+      .object({
+        manualFault: z.boolean(),
+        note: z.string().trim().max(200, 'Note must be 200 characters or fewer').optional(),
+      })
+      .parse(req.body);
+    const { device, port } = await findPort(req.params.deviceId, req.params.portId);
+    const author = authorOf(req.user!);
+    const updated = await prisma.port.update({
+      where: { id: port.id },
+      data: manualFault
+        ? { manualFault: true, manualFaultNote: note || null, manualFaultBy: author, manualFaultAt: nowTimestamp() }
+        : { manualFault: false, manualFaultNote: null, manualFaultBy: null, manualFaultAt: null },
+    });
+    await writeLog({
+      facility: 'LINK',
+      severity: manualFault ? 'Warning' : 'Info',
+      host: device.name,
+      ip: device.ip,
+      tag: manualFault ? '%NETMON-4-PORT_MARKED_FAULTY' : '%NETMON-6-PORT_FAULT_CLEARED',
+      message: manualFault
+        ? `${author} marked ${port.name} as broken${note ? `: ${note}` : ''}`
+        : `${author} cleared the broken mark on ${port.name}`,
     });
     res.json(serializePort(updated));
   })

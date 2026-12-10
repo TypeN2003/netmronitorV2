@@ -146,6 +146,8 @@ model Port {
   vlan            Int     @default(1)
   vlanName        String  @default("default")
   poeWatts        Float   @default(0)
+  // delivering | searching | disabled | fault; null = the switch reports no PoE here
+  poeStatus       String?
   inTrafficMbps   Float   @default(0)
   outTrafficMbps  Float   @default(0)
   errorDiscards   Int     @default(0)
@@ -153,6 +155,14 @@ model Port {
   connectedMac    String?
   adminUp         Boolean @default(true)
   portType        String  @default("RJ45") // RJ45 | SFP | SFP+ | QSFP
+
+  // Marked broken by a person (ทก. 2.10.1.5): damage SNMP cannot see, e.g. a bent or
+  // dead RJ45 jack that just reads "down". The poller never writes these fields.
+  // Optional so documents written before this field existed still read back (null = not marked).
+  manualFault     Boolean?
+  manualFaultNote String?
+  manualFaultBy   String?
+  manualFaultAt   String?
 
   // Learned over LLDP / CDP: who is plugged into this port
   neighborName    String?

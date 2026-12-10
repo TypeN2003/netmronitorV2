@@ -57,9 +57,26 @@ export interface PolledInterface {
   errDisabled: boolean;
   vlan: number;
   poeWatts: number;
+  /** null = the switch reports no PoE for this port (no PoE hardware, or not mapped) */
+  poeStatus: PoeStatus | null;
   connectedMac: string | null;
   mac: string;
 }
+
+export type PoeStatus = 'delivering' | 'searching' | 'disabled' | 'fault';
+
+/**
+ * PoE state of one port from POWER-ETHERNET-MIB. Admin-disabled ("power inline never")
+ * wins over the detection state; a port drawing power counts as delivering even when the
+ * switch only fills in the Cisco watts table.
+ */
+const poeStatusFor = (adminEnable: number, detection: number, watts: number): PoeStatus | null => {
+  if (adminEnable === 2 || detection === 1) return 'disabled';
+  if (watts > 0 || detection === 3) return 'delivering';
+  if (detection === 4 || detection === 6) return 'fault';
+  if (detection === 2 || detection === 5 || adminEnable === 1) return 'searching';
+  return null;
+};
 
 /** One LLDP/CDP neighbour: what is plugged into one of our ports. */
 export interface PolledNeighbor {
@@ -161,13 +178,47 @@ const DUPLEX_BY_CODE: Record<number, 'Full' | 'Half' | 'Auto'> = {
 
 /**
  * Cisco reports PoE draw indexed by `group.port`, not by ifIndex, so the port number
- * is read out of the interface name (GigabitEthernet1/0/7 -> group 1, port 7).
+ * is read out of the interface name. Groups start at 1 (one per stack member):
+ *   GigabitEthernet1/0/7 (Catalyst 2960-S/X, 3850, 9200) -> 1.7, Gi2/0/7 -> 2.7
+ *   FastEthernet0/7      (Catalyst 2960 / 2960-Plus, slot 0) -> 1.7
  * Best effort: anything we cannot map stays at 0 W.
  */
-const poeKeyFor = (name: string): string | null => {
-  const match = /(\d+)\/\d+\/(\d+)$/.exec(name) ?? /(\d+)\/(\d+)$/.exec(name);
-  if (!match) return null;
-  return `${match[1]}.${match[2]}`;
+export const poeKeyFor = (name: string): { key: string; kind: string } | null => {
+  const kind = /^[A-Za-z-]+/.exec(name.trim())?.[0].toLowerCase() ?? '';
+  const three = /(\d+)\/\d+\/(\d+)$/.exec(name);
+  if (three) return { key: `${three[1]}.${three[2]}`, kind };
+  const two = /(\d+)\/(\d+)$/.exec(name);
+  if (!two) return null;
+  // Fixed-config switches number their only slot 0, but the PoE group of that slot is 1
+  const group = Number(two[1]) === 0 ? 1 : Number(two[1]);
+  return { key: `${group}.${two[2]}`, kind };
+};
+
+/**
+ * Which interface each PoE entry belongs to. Two interfaces can share a key: on a 2960
+ * FastEthernet0/1 and the uplink GigabitEthernet0/1 both read as 1.1, on a 2960-X
+ * Gi1/0/1 and Te1/0/1 too. The PoE ports are the large group of access ports, so a key
+ * goes to the interface kind that has the most PoE entries; the uplinks get nothing.
+ */
+export const assignPoeToInterfaces = (
+  names: Map<string, string>,
+  poeKeys: Iterable<string>
+): Map<string, string> => {
+  const present = new Set(poeKeys);
+  const byKey = new Map<string, Array<{ index: string; kind: string }>>();
+  const kindHits = new Map<string, number>();
+  for (const [index, name] of names) {
+    const parsed = poeKeyFor(name);
+    if (!parsed || !present.has(parsed.key)) continue;
+    byKey.set(parsed.key, [...(byKey.get(parsed.key) ?? []), { index, kind: parsed.kind }]);
+    kindHits.set(parsed.kind, (kindHits.get(parsed.kind) ?? 0) + 1);
+  }
+  const keyByIndex = new Map<string, string>();
+  for (const [key, candidates] of byKey) {
+    const best = [...candidates].sort((a, b) => (kindHits.get(b.kind) ?? 0) - (kindHits.get(a.kind) ?? 0))[0];
+    keyByIndex.set(best.index, key);
+  }
+  return keyByIndex;
 };
 
 /** `1.0.26.182.25.101` (dotted-decimal MAC used as an FDB index) -> `00:1A:B6:19:65:xx`. */
@@ -415,6 +466,9 @@ const readInterfaces = async (session: SnmpSession, vendor: Vendor): Promise<Pol
 
   const errDisabled = vendor === 'cisco' ? await session.tryWalk(CISCO.cErrDisableIfStatusCause) : new Map();
   const poeDraw = vendor === 'cisco' ? await session.tryWalk(POE.cpeExtPsePortPwrConsumption) : new Map();
+  // Standard PoE state, every vendor; both tables are empty on a switch without PoE
+  const poeAdmin = await session.tryWalk(POE.pethPsePortAdminEnable);
+  const poeDetection = poeAdmin.size > 0 ? await session.tryWalk(POE.pethPsePortDetectionStatus) : new Map();
 
   const connectedMacByIf = env.snmp.collectFdb ? await readForwardingTable(session) : new Map<number, string>();
 
@@ -427,6 +481,15 @@ const readInterfaces = async (session: SnmpSession, vendor: Vendor): Promise<Pol
 
   const indexes = new Set<string>([...types.keys(), ...descrs.keys(), ...names.keys()]);
   const result: PolledInterface[] = [];
+
+  const interfaceNames = new Map<string, string>();
+  for (const index of indexes) {
+    interfaceNames.set(index, asString(names.get(index)) || asString(descrs.get(index)));
+  }
+  const poeKeyByIndex = assignPoeToInterfaces(
+    interfaceNames,
+    new Set<string>([...poeDraw.keys(), ...poeAdmin.keys(), ...poeDetection.keys()])
+  );
 
   for (const index of indexes) {
     const ifIndex = Number(index);
@@ -450,8 +513,11 @@ const readInterfaces = async (session: SnmpSession, vendor: Vendor): Promise<Pol
       BigInt(asInt(inDiscards.get(index))) +
       BigInt(asInt(outDiscards.get(index)));
 
-    const poeKey = poeKeyFor(name);
+    const poeKey = poeKeyByIndex.get(index);
     const poeMilliwatts = poeKey ? asInt(poeDraw.get(poeKey), 0) : 0;
+    const poeStatus = poeKey
+      ? poeStatusFor(asInt(poeAdmin.get(poeKey), 0), asInt(poeDetection.get(poeKey), 0), poeMilliwatts)
+      : null;
 
     result.push({
       ifIndex,
@@ -472,6 +538,7 @@ const readInterfaces = async (session: SnmpSession, vendor: Vendor): Promise<Pol
       errDisabled: errDisabledIfIndexes.has(ifIndex),
       vlan: asInt(vlanByIf.get(index), 1) || 1,
       poeWatts: poeMilliwatts > 0 ? Math.round((poeMilliwatts / 1000) * 10) / 10 : 0,
+      poeStatus,
       connectedMac: connectedMacByIf.get(ifIndex) ?? null,
       mac: asMac(physAddresses.get(index)),
     });

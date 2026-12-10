@@ -21,7 +21,11 @@ import { SwitchFaceplate } from '../components/ports/SwitchFaceplate';
 
 export const PortsPage: React.FC = () => {
   const { t } = useLanguage();
-  const { devices, portsByDevice, vlans, togglePortState, setPortVlan, setPortMonitored } = useNetworkData();
+  const { devices, portsByDevice, vlans, togglePortState, setPortVlan, setPortMonitored, setPortManualFault } =
+    useNetworkData();
+  // Note typed while marking a port broken by hand; null = not marking (ทก. 2.10.1.5)
+  const [faultDraft, setFaultDraft] = useState<string | null>(null);
+  const [isSavingFault, setIsSavingFault] = useState(false);
   // VLAN picked in the port panel, applied with an SNMP SET (ทก. 2.3.8.4)
   const [vlanDraft, setVlanDraft] = useState<number | null>(null);
   const [isSettingVlan, setIsSettingVlan] = useState(false);
@@ -61,9 +65,30 @@ export const PortsPage: React.FC = () => {
   // A different port starts with no pending VLAN change and no stale messages
   useEffect(() => {
     setVlanDraft(null);
+    setFaultDraft(null);
     setPortActionError(null);
     setPortActionOk(null);
   }, [selectedPort?.id, selectedDeviceId]);
+
+  // Keep the open panel in step with the server copy (polls, and who/when of a broken mark)
+  useEffect(() => {
+    setSelectedPort(prev => (prev ? portsByDevice[selectedDeviceId]?.find(p => p.id === prev.id) ?? prev : prev));
+  }, [portsByDevice, selectedDeviceId]);
+
+  const saveManualFault = async (manualFault: boolean, note?: string) => {
+    if (!selectedPort) return;
+    setPortActionError(null);
+    setPortActionOk(null);
+    setIsSavingFault(true);
+    const res = await setPortManualFault(selectedDeviceId, selectedPort.id, manualFault, note?.trim() || undefined);
+    setIsSavingFault(false);
+    if (!res.success) {
+      setPortActionError(res.error ?? t('portChangeFailed'));
+      return;
+    }
+    setFaultDraft(null);
+    setPortActionOk(`${selectedPort.name}: ${manualFault ? t('portManualFaultMarked') : t('portManualFaultCleared')}`);
+  };
 
   // A SET to a switch that is not answering would only time out
   const canChangePorts =
@@ -105,6 +130,8 @@ export const PortsPage: React.FC = () => {
 
   type PortState = 'up' | 'down' | 'warning' | 'error' | 'sfp';
   const getPortState = (port: PortInfo): PortState => {
+    // Marked broken by hand counts as broken even though SNMP only sees "down"
+    if (port.manualFault) return 'error';
     if (!port.adminUp || port.status === 'down') return 'down';
     if (port.status === 'error') return 'error';
     if (port.status === 'warning') return 'warning';
@@ -118,6 +145,7 @@ export const PortsPage: React.FC = () => {
   );
 
   const getPortIndicatorColor = (port: PortInfo) => {
+    if (port.manualFault) return 'bg-rose-500 shadow-xs shadow-rose-500';
     if (!port.adminUp || port.status === 'down') return 'bg-slate-400 dark:bg-slate-600';
     if (port.status === 'error') return 'bg-rose-500 shadow-xs shadow-rose-500';
     if (port.status === 'warning') return 'bg-amber-400 animate-pulse';
@@ -247,6 +275,20 @@ export const PortsPage: React.FC = () => {
 
             {/* Diagnostic Fields Grid */}
             <div className="space-y-3 text-xs">
+              {selectedPort.manualFault && (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold">{t('portManualFaultTitle')}</div>
+                    <div className="text-[11px] mt-0.5">{selectedPort.manualFaultNote || t('portManualFaultNoNote')}</div>
+                    {(selectedPort.manualFaultBy || selectedPort.manualFaultAt) && (
+                      <div className="text-[10px] mt-1 text-rose-500/80">
+                        {t('portManualFaultBy')} {selectedPort.manualFaultBy ?? '-'} · {selectedPort.manualFaultAt ?? ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               {selectedPort.status === 'error' && selectedPort.fault && (
                 <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -333,9 +375,26 @@ export const PortsPage: React.FC = () => {
                   <span className="text-slate-500 dark:text-slate-400 block text-[11px] mb-0.5">
                     {t('poeDraw')}
                   </span>
-                  <span className="font-semibold font-mono text-amber-500">
-                    {selectedPort.poeWatts} Watts
-                  </span>
+                  {/* What the switch says about PoE, never a bare "0 W" (ทก. 2.10.1.5) */}
+                  {selectedPort.poeWatts > 0 ? (
+                    <span className="font-semibold font-mono text-amber-500">{selectedPort.poeWatts} Watts</span>
+                  ) : selectedPort.poeStatus === 'disabled' ? (
+                    <span className="font-semibold text-slate-500 dark:text-slate-400">{t('poeOff')}</span>
+                  ) : selectedPort.poeStatus === 'searching' ? (
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      {t('poeIdle')}
+                      <span className="block text-[10px] font-normal text-slate-400">{t('poeIdleHint')}</span>
+                    </span>
+                  ) : selectedPort.poeStatus === 'delivering' ? (
+                    <span className="font-semibold text-amber-500">
+                      {t('poeDelivering')}
+                      <span className="block text-[10px] font-normal text-slate-400">{t('poeNoWatts')}</span>
+                    </span>
+                  ) : selectedPort.poeStatus === 'fault' ? (
+                    <span className="font-semibold text-rose-500">{t('poeFault')}</span>
+                  ) : (
+                    <span className="font-semibold text-slate-400">{t('poeNotSupported')}</span>
+                  )}
                 </div>
               </div>
 
@@ -398,6 +457,51 @@ export const PortsPage: React.FC = () => {
                   </span>
                 </span>
               </label>
+            )}
+
+            {/* Broken port marked by hand: damage SNMP cannot see (ทก. 2.10.1.5) */}
+            {(isAdmin || isEngineer) && (
+              <div className="mt-2">
+                <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedPort.manualFault) || faultDraft !== null}
+                    disabled={isSavingFault}
+                    onChange={() => {
+                      if (selectedPort.manualFault) void saveManualFault(false);
+                      else setFaultDraft(prev => (prev === null ? '' : null));
+                    }}
+                    className="mt-0.5 accent-rose-600"
+                  />
+                  <span>
+                    {t('portManualFault')}
+                    <span className="block text-[10px] text-slate-400">{t('portManualFaultHint')}</span>
+                  </span>
+                </label>
+                {faultDraft !== null && !selectedPort.manualFault && (
+                  <div className="mt-2 ml-5 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={faultDraft}
+                      maxLength={200}
+                      autoFocus
+                      onChange={e => setFaultDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') void saveManualFault(true, faultDraft);
+                      }}
+                      placeholder={t('portManualFaultNotePlaceholder')}
+                      className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                    />
+                    <button
+                      onClick={() => void saveManualFault(true, faultDraft)}
+                      disabled={isSavingFault}
+                      className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[11px] font-semibold"
+                    >
+                      {t('portManualFaultConfirm')}
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {portActionOk && (

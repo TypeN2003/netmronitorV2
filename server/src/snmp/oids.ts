@@ -98,7 +98,10 @@ export const Q_BRIDGE = {
 // ---------------------------------------------------------------- POWER-ETHERNET-MIB + Cisco PoE
 
 export const POE = {
-  pethPsePortAdminEnable: '1.3.6.1.2.1.105.1.1.1.3',
+  // POWER-ETHERNET-MIB (RFC 3621) pethPsePortTable, indexed group.port like the Cisco table
+  pethPsePortAdminEnable: '1.3.6.1.2.1.105.1.1.1.3', // 1 = true, 2 = false (power inline never)
+  // 1 disabled, 2 searching (no powered device), 3 deliveringPower, 4 fault, 5 test, 6 otherFault
+  pethPsePortDetectionStatus: '1.3.6.1.2.1.105.1.1.1.6',
   // Cisco CISCO-POWER-ETHERNET-EXT-MIB: milliwatts actually drawn
   cpeExtPsePortPwrConsumption: '1.3.6.1.4.1.9.9.402.1.2.1.9',
 } as const;
