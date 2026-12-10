@@ -291,9 +291,11 @@ const translations: Record<Language, Record<string, string>> = {
     
     // Forgot & Reset Password
     forgotTitle: 'กู้คืนรหัสผ่าน NetMonitor',
-    forgotSubtitle: 'กรอกอีเมลที่ลงทะเบียนไว้ในระบบ เพื่อรับลิงก์และรหัส OTP กู้คืนรหัสผ่าน',
-    sendResetLink: 'ส่งลิงก์กู้คืนรหัสผ่าน',
-    resetEmailSent: 'รหัส OTP กู้คืนรหัสผ่านถูกส่งไปยังอีเมลของคุณเรียบร้อยแล้ว!',
+    forgotSubtitle: 'กรอกอีเมลที่ลงทะเบียนไว้ในระบบ เพื่อรับรหัส OTP กู้คืนรหัสผ่าน',
+    sendResetLink: 'ส่งรหัสกู้คืนรหัสผ่าน',
+    resetMailNotConfigured: 'ระบบยังไม่ได้ตั้งค่าการส่งอีเมล ให้ติดต่อ Admin เพื่อรีเซ็ตรหัสผ่าน',
+    resetRequestFailed: 'ขอรหัสไม่สำเร็จ',
+    resetEmailSent: 'ถ้ามีบัญชีของอีเมลนี้ ระบบได้ส่งรหัส OTP ไปแล้ว (ใช้ได้ 15 นาที)',
     proceedToReset: 'ไปที่หน้าตั้งรหัสผ่านใหม่',
     resetTitle: 'ตั้งรหัสผ่านใหม่ (Reset Password)',
     resetSubtitle: 'กรอกรหัส OTP ยืนยันตัวตน พร้อมตั้งรหัสผ่านความปลอดภัยใหม่',
@@ -1057,9 +1059,11 @@ const translations: Record<Language, Record<string, string>> = {
     
     // Forgot & Reset Password
     forgotTitle: 'Recover NetMonitor Account',
-    forgotSubtitle: 'Enter your registered email address to receive an authentication OTP code and recovery instructions.',
+    forgotSubtitle: 'Enter your registered email address to receive an authentication OTP code for resetting your password.',
     sendResetLink: 'Transmit Recovery OTP',
-    resetEmailSent: 'Recovery OTP code has been dispatched to your email address!',
+    resetMailNotConfigured: 'Password reset mail is not set up. Ask an Admin to reset your password.',
+    resetRequestFailed: 'Could not request a code',
+    resetEmailSent: 'If an account uses this address, a code has been sent to it (valid 15 minutes).',
     proceedToReset: 'Proceed to Reset Password',
     resetTitle: 'Establish New Password',
     resetSubtitle: 'Input the dispatched OTP verification code and set your updated secure credentials.',

@@ -11,7 +11,7 @@ export const ForgotPasswordPage: React.FC = () => {
 
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  const [generatedOtp, setGeneratedOtp] = useState<string | null>(null);
+  const [isSent, setIsSent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -20,10 +20,12 @@ export const ForgotPasswordPage: React.FC = () => {
     setIsSubmitting(true);
     try {
       const res = await requestPasswordReset(email);
-      if (res.success && res.otp) {
-        setGeneratedOtp(res.otp);
+      if (res.success) {
+        setIsSent(true);
+      } else if (res.code === 'MAIL_NOT_CONFIGURED') {
+        setError(t('resetMailNotConfigured'));
       } else {
-        setError(res.error || 'Failed to dispatch recovery instructions');
+        setError(res.error || t('resetRequestFailed'));
       }
     } finally {
       setIsSubmitting(false);
@@ -49,25 +51,21 @@ export const ForgotPasswordPage: React.FC = () => {
             </div>
           )}
 
-          {generatedOtp ? (
+          {isSent ? (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs">
                 <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{t('resetEmailSent')}</span>
                 </div>
-                <p className="text-slate-700 dark:text-slate-300 text-[11px] mb-3">
-                  Simulation: Recovery link & OTP has been dispatched to <strong>{email}</strong>
+                <p className="text-slate-700 dark:text-slate-300 text-[11px]">
+                  <strong>{email}</strong>
                 </p>
-                <div className="p-2.5 bg-slate-900/80 rounded-lg border border-slate-200 dark:border-slate-700 text-center font-mono">
-                  <span className="text-slate-500 dark:text-slate-400 text-[10px] block">SECURITY OTP TOKEN</span>
-                  <span className="text-lg font-bold text-cyan-600 dark:text-cyan-400 tracking-wider">{generatedOtp}</span>
-                </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => navigate(`/reset-password?email=${encodeURIComponent(email)}&otp=${generatedOtp}`)}
+                onClick={() => navigate(`/reset-password?email=${encodeURIComponent(email)}`)}
                 className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-xs tracking-wide shadow-md shadow-cyan-600/30 transition-all flex items-center justify-center gap-2"
               >
                 <span>{t('proceedToReset')}</span>
@@ -85,17 +83,15 @@ export const ForgotPasswordPage: React.FC = () => {
                     required
                     value={email}
                     onChange={e => setEmail(e.target.value)}
-                    placeholder="admin@netmonitor.internal"
+                    placeholder="name@example.com"
                     className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 font-mono"
                   />
                 </div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-                  Tip: Use default test accounts e.g. <code className="text-cyan-600 dark:text-cyan-400 font-mono">admin@netmonitor.internal</code>
-                </span>
               </div>
 
               <button
                 type="submit"
+                disabled={isSubmitting}
                 className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-xs tracking-wide shadow-md shadow-cyan-600/30 transition-all flex items-center justify-center gap-2"
               >
                 <span>{t('sendResetLink')}</span>

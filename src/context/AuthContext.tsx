@@ -32,7 +32,7 @@ interface AuthContextType {
     pass: string,
     department: string
   ) => Promise<AuthResult & { assignedRole?: Role }>;
-  requestPasswordReset: (email: string) => Promise<AuthResult & { otp?: string }>;
+  requestPasswordReset: (email: string) => Promise<AuthResult & { code?: string }>;
   resetPassword: (email: string, otp: string, newPass: string) => Promise<AuthResult>;
   changePassword: (currentPass: string, newPass: string) => Promise<AuthResult>;
   logout: () => void;
@@ -51,7 +51,6 @@ interface AuthContextType {
   updateUserStatus: (userId: string, status: 'Active' | 'Suspended') => Promise<AuthResult>;
   deleteUser: (userId: string) => Promise<AuthResult>;
   createUser: (user: Omit<User, 'id' | 'createdAt' | 'lastLogin'>) => Promise<AuthResult>;
-  activeOtpData: { email: string; otp: string; expiresAt: number } | null;
   isAdmin: boolean;
   isEngineer: boolean;
   isViewer: boolean;
@@ -74,7 +73,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
-  const [activeOtpData, setActiveOtpData] = useState<{ email: string; otp: string; expiresAt: number } | null>(null);
   const [sessionEndReason, setSessionEndReason] = useState<SessionEndedReason | null>(null);
 
   // "Remember me" puts the token in localStorage (survives the browser closing);
@@ -188,22 +186,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const requestPasswordReset = async (email: string): Promise<AuthResult & { otp?: string }> => {
+  const requestPasswordReset = async (email: string): Promise<AuthResult & { code?: string }> => {
     try {
-      const { otp, expiresAt } = await api.auth.forgotPassword(email);
-      // V1 has no mail transport, so the server hands the code back and the
-      // Forgot Password screen shows it. Remove this once SMTP exists.
-      setActiveOtpData({ email, otp, expiresAt });
-      return { success: true, otp };
+      await api.auth.forgotPassword(email);
+      return { success: true };
     } catch (error) {
-      return { success: false, error: describe(error) };
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
     }
   };
 
   const resetPassword = async (email: string, otp: string, newPass: string): Promise<AuthResult> => {
     try {
       await api.auth.resetPassword(email, otp, newPass);
-      setActiveOtpData(null);
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };
@@ -351,7 +345,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateUserStatus,
         deleteUser,
         createUser,
-        activeOtpData,
         isAdmin,
         isEngineer,
         isViewer,

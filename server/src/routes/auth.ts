@@ -1,3 +1,4 @@
+import { mailerConfigured, sendMail } from '../services/mailer.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -197,18 +198,24 @@ authRouter.post(
 // ---------------------------------------------------------------- password reset
 
 /**
- * Issue a one-time code.
+ * Issue a one-time code and mail it to the account's own address.
  *
- * V1 has no mail transport, so the code comes back in the response and the Forgot
- * Password screen displays it — the same flow the demo build used. Once SMTP exists,
- * stop returning `otp` here and send it by email instead.
+ * The code never appears in the response. The answer is the same whether or not the
+ * account exists, and mail is sent without waiting so timing does not tell either.
  */
 authRouter.post(
   '/forgot-password',
   asyncHandler(async (req, res) => {
     const { email } = z.object({ email: z.string().trim().email('Enter a valid email address') }).parse(req.body);
+    // Checked before the lookup, so this answer says nothing about the account
+    if (!mailerConfigured()) {
+      throw new HttpError(503, 'Password reset mail is not set up. Ask an Admin to reset your password.', 'MAIL_NOT_CONFIGURED');
+    }
     const user = await prisma.user.findFirst({ where: { email: email.toLowerCase() } });
-    if (!user) throw new HttpError(404, 'No user registered with this email address', 'NO_USER');
+    if (!user) {
+      res.json({ success: true });
+      return;
+    }
 
     const otp = otpCode();
     const expiresAt = Date.now() + OTP_TTL_MS;
@@ -227,7 +234,22 @@ authRouter.post(
       message: `Password reset code issued for <${user.email}> (valid 15 minutes)`,
     });
 
-    res.json({ success: true, otp, expiresAt, deliveredBy: 'response' });
+    void sendMail(
+      user.email,
+      'NetMonitor: รหัสรีเซ็ตรหัสผ่าน / password reset code',
+      `รหัสรีเซ็ตรหัสผ่านของคุณ (ใช้ได้ 15 นาที):\nYour password reset code (valid 15 minutes):\n\n${otp}\n\nถ้าคุณไม่ได้ขอ ไม่ต้องทำอะไร / If you did not ask for this, ignore this message.`
+    ).catch(async error => {
+      console.error('[mail] password reset not sent:', error instanceof Error ? error.message : error);
+      await writeLog({
+        severity: 'Warning',
+        host: 'NetMonitor-Core',
+        ip: '',
+        tag: '%AUTH-4-RESET_MAIL_FAILED',
+        message: `Password reset mail to <${user.email}> could not be sent`,
+      }).catch(() => {});
+    });
+
+    res.json({ success: true });
   })
 );
 

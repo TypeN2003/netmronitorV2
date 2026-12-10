@@ -138,13 +138,6 @@ export interface RegisterResponse extends LoginResponse {
   assignedRole: Role;
 }
 
-export interface ForgotPasswordResponse {
-  success: true;
-  otp: string;
-  expiresAt: number;
-  deliveredBy: 'response';
-}
-
 export interface BootstrapResponse {
   serverTime: string;
   devices: NetworkDevice[];
@@ -317,7 +310,7 @@ export const api = {
       }),
 
     forgotPassword: (email: string) =>
-      request<ForgotPasswordResponse>('/auth/forgot-password', {
+      request<{ success: true }>('/auth/forgot-password', {
         method: 'POST',
         body: { email },
         allowUnauthorized: true,

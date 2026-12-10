@@ -42,6 +42,16 @@ export const env = {
   jwtSecret: resolveJwtSecret(),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '12h',
 
+  // Password-reset mail only; alerts never use this
+  smtp: {
+    host: (process.env.SMTP_HOST ?? '').trim(),
+    port: num(process.env.SMTP_PORT, 587),
+    user: (process.env.SMTP_USER ?? '').trim(),
+    // Gmail shows App Passwords with spaces
+    pass: (process.env.SMTP_PASS ?? '').replace(/\s+/g, ''),
+    from: (process.env.SMTP_FROM ?? '').trim(),
+  },
+
   seed: {
     adminEmail: process.env.SEED_ADMIN_EMAIL ?? 'admin@netmonitor.internal',
     adminPassword: process.env.SEED_ADMIN_PASSWORD ?? 'admin123',
