@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { PasswordChecklist } from '../../components/auth/PasswordChecklist';
+import { isStrongPassword } from '../../utils/password-policy';
 import { Lock, KeyRound, Mail, AlertCircle, CheckCircle2, ArrowRight, ArrowLeft } from 'lucide-react';
 
 export const ResetPasswordPage: React.FC = () => {
@@ -27,14 +29,14 @@ export const ResetPasswordPage: React.FC = () => {
     e.preventDefault();
     setError('');
 
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match');
+    // Same rules as the server
+    if (!isStrongPassword(newPassword)) {
+      setError(t('passwordWeak'));
       return;
     }
 
-    // Matches the server's minimum
-    if (newPassword.length < 8) {
-      setError(t('passwordTooShort'));
+    if (newPassword !== confirmPassword) {
+      setError(t('passwordsDoNotMatch'));
       return;
     }
 
@@ -123,6 +125,9 @@ export const ResetPasswordPage: React.FC = () => {
                   placeholder="••••••••"
                   className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 font-mono"
                 />
+              </div>
+              <div className="mt-2">
+                <PasswordChecklist password={newPassword} />
               </div>
             </div>
 

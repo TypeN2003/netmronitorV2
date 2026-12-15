@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
-import { HttpError, requireAuth, requireOperator, type AuthedRequest } from '../middleware/auth.js';
+import { HttpError, bearerToken, requireAuth, requireOperator, type AuthedRequest } from '../middleware/auth.js';
+import { isSessionIdle } from '../services/session-activity.js';
 import { hourMinute, nowTimestamp } from '../utils/time.js';
 import { getLastCycleSummary, runPollCycle, summaryForRole } from '../services/poller.js';
 import { getSettings } from '../services/settings.js';
@@ -257,6 +258,7 @@ export const streamHandler = (req: AuthedRequest, res: import('express').Respons
   // stream must not outlive a role change, a suspension or a deleted account.
   const userId = req.user?.id;
   const roleAtConnect = req.user?.role;
+  const token = bearerToken(req);
   const heartbeat = setInterval(() => {
     void (async () => {
       if (closed) return;
@@ -275,7 +277,9 @@ export const streamHandler = (req: AuthedRequest, res: import('express').Respons
           ? 'account_suspended'
           : current.role !== roleAtConnect
             ? 'role_changed'
-            : null;
+            : token && (await isSessionIdle(token))
+              ? 'idle_timeout'
+              : null;
       if (reason) {
         // The browser reconnects through requireAuth, which re-applies the right role
         // (or answers 401 / 403 for a deleted / suspended account)

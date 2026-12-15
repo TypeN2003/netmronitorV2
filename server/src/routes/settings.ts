@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { setIdleTimeoutMinutes } from '../services/session-activity.js';
 import { z } from 'zod';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
@@ -35,7 +36,8 @@ settingsRouter.get(
  *
  *   telegram*     — real Telegram notifications for alerts and recoveries
  *
- * Still inert, stored only: packetLossThreshold and sessionTimeoutMinutes.
+ * Still inert, stored only: packetLossThreshold. sessionTimeoutMinutes is the idle timeout
+ * (services/session-activity.ts).
  * Token lifetime comes from JWT_EXPIRES_IN in server/.env.
  */
 settingsRouter.patch(
@@ -73,6 +75,7 @@ settingsRouter.patch(
       ...(telegramBotToken && telegramBotToken.trim() ? { telegramBotToken: telegramBotToken.trim() } : {}),
     };
     const settings = await prisma.settings.update({ where: { id: 1 }, data });
+    setIdleTimeoutMinutes(settings.sessionTimeoutMinutes);
 
     if (input.snmpInterval && input.snmpInterval !== before.snmpInterval) {
       await writeLog({

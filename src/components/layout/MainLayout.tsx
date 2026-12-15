@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
 import { AlertNotifier } from './AlertNotifier';
+import { IdleWatcher } from './IdleWatcher';
 
 export const MainLayout: React.FC = () => {
   return (
@@ -15,6 +16,7 @@ export const MainLayout: React.FC = () => {
         </main>
       </div>
       <AlertNotifier />
+      <IdleWatcher />
     </div>
   );
 };

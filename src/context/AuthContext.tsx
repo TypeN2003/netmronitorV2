@@ -25,13 +25,15 @@ interface AuthContextType {
   users: User[];
   /** True until the stored token has been checked against the server. */
   isRestoringSession: boolean;
-  login: (emailOrUser: string, pass: string, remember?: boolean) => Promise<AuthResult>;
+  login: (emailOrUser: string, pass: string) => Promise<AuthResult>;
   register: (
     name: string,
     email: string,
     pass: string,
-    department: string
-  ) => Promise<AuthResult & { assignedRole?: Role }>;
+    department: string,
+    code?: string
+  ) => Promise<AuthResult & { assignedRole?: Role; code?: string }>;
+  sendRegisterCode: (email: string) => Promise<AuthResult & { verificationRequired?: boolean; code?: string }>;
   requestPasswordReset: (email: string) => Promise<AuthResult & { code?: string }>;
   resetPassword: (email: string, otp: string, newPass: string) => Promise<AuthResult>;
   changePassword: (currentPass: string, newPass: string) => Promise<AuthResult>;
@@ -49,7 +51,6 @@ interface AuthContextType {
   updateUserPermissions: (userId: string, perms: Partial<UserPermissions>) => Promise<AuthResult>;
   updateUserRole: (userId: string, role: Role) => Promise<AuthResult>;
   updateUserStatus: (userId: string, status: 'Active' | 'Suspended') => Promise<AuthResult>;
-  deleteUser: (userId: string) => Promise<AuthResult>;
   createUser: (user: Omit<User, 'id' | 'createdAt' | 'lastLogin'>) => Promise<AuthResult>;
   isAdmin: boolean;
   isEngineer: boolean;
@@ -75,32 +76,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [sessionEndReason, setSessionEndReason] = useState<SessionEndedReason | null>(null);
 
-  // "Remember me" puts the token in localStorage (survives the browser closing);
-  // otherwise it lives in sessionStorage, so the tab closing ends the session.
-  const persistToken = useCallback((token: string | null, remember: boolean): void => {
+  // The token only lives in sessionStorage: closing the tab or browser ends the session.
+  // "Remember" on the Login page keeps just the username/email (user decision 2026-12-15).
+  // localStorage is cleared too so a token left by the old "stay signed in" option is dropped.
+  const persistToken = useCallback((token: string | null): void => {
     localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
     setAuthToken(token);
-    if (token) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+    if (token) sessionStorage.setItem(TOKEN_KEY, token);
   }, []);
 
-  const readStoredToken = (): { token: string | null; remembered: boolean } => {
-    const remembered = localStorage.getItem(TOKEN_KEY);
-    if (remembered) return { token: remembered, remembered: true };
-    return { token: sessionStorage.getItem(TOKEN_KEY), remembered: false };
+  const readStoredToken = (): { token: string | null } => {
+    localStorage.removeItem(TOKEN_KEY);
+    return { token: sessionStorage.getItem(TOKEN_KEY) };
   };
 
   const clearSession = useCallback((): void => {
-    persistToken(null, false);
+    persistToken(null);
     setCurrentUser(null);
     setUsers([]);
   }, [persistToken]);
 
-  // Called by the API client on any 401, so an expired token drops straight to Login
+  // Called by the API client on any 401, so an expired token drops straight to Login.
+  // An idle timeout says so on the Login page; other 401s just end the session.
   const clearSessionRef = useRef(clearSession);
   clearSessionRef.current = clearSession;
   useEffect(() => {
-    setUnauthorizedHandler(() => clearSessionRef.current());
+    setUnauthorizedHandler(reason => {
+      if (reason) setSessionEndReason(reason);
+      clearSessionRef.current();
+    });
     return () => setUnauthorizedHandler(null);
   }, []);
 
@@ -154,11 +159,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ---------------------------------------------------------------- session
 
-  const login = async (emailOrUser: string, pass: string, remember = false): Promise<AuthResult> => {
+  const login = async (emailOrUser: string, pass: string): Promise<AuthResult> => {
     try {
       const { token, user } = await api.auth.login(emailOrUser, pass);
       setSessionEndReason(null);
-      persistToken(token, remember);
+      persistToken(token);
       setCurrentUser(user);
       if (user.role === 'Admin') void refreshUsers();
       return { success: true };
@@ -167,22 +172,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const sendRegisterCode = async (
+    email: string
+  ): Promise<AuthResult & { verificationRequired?: boolean; code?: string }> => {
+    try {
+      const { verificationRequired } = await api.auth.sendRegisterCode(email);
+      return { success: true, verificationRequired };
+    } catch (error) {
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
+    }
+  };
+
   const register = async (
     name: string,
     email: string,
     pass: string,
-    department: string
-  ): Promise<AuthResult & { assignedRole?: Role }> => {
+    department: string,
+    code?: string
+  ): Promise<AuthResult & { assignedRole?: Role; code?: string }> => {
     try {
-      const { token, user, assignedRole } = await api.auth.register(name, email, pass, department);
-      // A fresh registration is a deliberate sign-in, but not a "remember me"
+      const { token, user, assignedRole } = await api.auth.register(name, email, pass, department, code);
       setSessionEndReason(null);
-      persistToken(token, false);
+      persistToken(token);
       setCurrentUser(user);
       if (user.role === 'Admin') void refreshUsers();
       return { success: true, assignedRole };
     } catch (error) {
-      return { success: false, error: describe(error) };
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
     }
   };
 
@@ -288,16 +304,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const deleteUser = async (userId: string): Promise<AuthResult> => {
-    try {
-      await api.users.remove(userId);
-      setUsers(prev => prev.filter(u => u.id !== userId));
-      return { success: true };
-    } catch (error) {
-      return { success: false, error: describe(error) };
-    }
-  };
-
   const createUser = async (userData: Omit<User, 'id' | 'createdAt' | 'lastLogin'>): Promise<AuthResult> => {
     if (!userData.password) {
       return { success: false, error: 'A password is required' };
@@ -332,6 +338,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isRestoringSession,
         login,
         register,
+        sendRegisterCode,
         requestPasswordReset,
         resetPassword,
         changePassword,
@@ -343,7 +350,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateUserPermissions,
         updateUserRole,
         updateUserStatus,
-        deleteUser,
         createUser,
         isAdmin,
         isEngineer,

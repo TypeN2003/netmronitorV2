@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
+import { useConfirmDelete } from '../common/ConfirmDeleteDialog';
 import { useNetworkData } from '../../context/NetworkDataContext';
 import { useAuth } from '../../context/AuthContext';
 import type { ConfigTemplate } from '../../types';
@@ -24,6 +25,7 @@ const EMPTY: Draft = { name: '', description: '', deviceType: 'Edge Switch', ven
 
 export const TemplateManager: React.FC = () => {
   const { t } = useLanguage();
+  const { confirmDelete, deleteDialog } = useConfirmDelete();
   const { configTemplates, saveConfigTemplate, deleteConfigTemplate } = useNetworkData();
   const { currentUser } = useAuth();
   const canEdit = Boolean(currentUser?.permissions.canImportConfig);
@@ -52,7 +54,14 @@ export const TemplateManager: React.FC = () => {
   };
 
   const remove = async (tpl: ConfigTemplate) => {
-    if (!window.confirm(`${t('templateDeleteConfirm')} "${tpl.name}"?`)) return;
+    const ok = await confirmDelete({
+      title: t('deleteTemplateTitle'),
+      details: [
+        { label: t('templateName'), value: tpl.name },
+        { label: t('delLabelType'), value: tpl.deviceType },
+      ],
+    });
+    if (!ok) return;
     const result = await deleteConfigTemplate(tpl.id);
     flash(result.success, result.success ? t('templateDeleted') : result.error ?? t('templateSaveFailed'));
   };
@@ -62,6 +71,7 @@ export const TemplateManager: React.FC = () => {
 
   return (
     <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+      {deleteDialog}
       <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">

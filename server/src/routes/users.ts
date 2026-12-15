@@ -9,6 +9,7 @@ import { nowTimestamp } from '../utils/time.js';
 import { serializeUser } from '../services/serialize.js';
 import { DEFAULT_PERMISSIONS, type Role } from '../services/permissions.js';
 import { writeLog } from '../services/logs.js';
+import { strongPassword } from '../utils/password-policy.js';
 
 export const usersRouter = Router();
 
@@ -43,7 +44,7 @@ usersRouter.post(
     const schema = z.object({
       name: z.string().trim().min(2),
       email: z.string().trim().email(),
-      password: z.string().min(8, 'Password must be at least 8 characters'),
+      password: strongPassword,
       role: roleSchema,
       department: z.string().trim().optional(),
       status: z.enum(['Active', 'Suspended']).optional(),
@@ -95,7 +96,7 @@ usersRouter.patch(
       status: z.enum(['Active', 'Suspended']).optional(),
       department: z.string().trim().optional(),
       name: z.string().trim().min(2).optional(),
-      password: z.string().min(8).optional(),
+      password: strongPassword.optional(),
       permissions: permissionsSchema.optional(),
     });
     const input = schema.parse(req.body);
@@ -142,33 +143,25 @@ usersRouter.patch(
       });
     }
 
+    if (input.status && input.status !== target.status) {
+      const suspended = input.status === 'Suspended';
+      await writeLog({
+        severity: suspended ? 'Warning' : 'Notice',
+        host: 'NetMonitor-Core',
+        ip: req.ip ?? '',
+        tag: suspended ? '%AUTH-4-USER_SUSPENDED' : '%AUTH-5-USER_REACTIVATED',
+        message: suspended
+          ? `${req.user!.name} suspended account ${user.name} <${user.email}>`
+          : `${req.user!.name} restored access for ${user.name} <${user.email}>`,
+      });
+    }
+
     res.json(serializeUser(user));
   })
 );
 
-usersRouter.delete(
-  '/:id',
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!target) throw new HttpError(404, 'User not found', 'NOT_FOUND');
-    if (target.id === req.user!.id) {
-      throw new HttpError(400, 'Cannot delete your own active account', 'SELF_DELETE');
-    }
-    if (target.role === 'Admin') {
-      const activeAdmins = await prisma.user.count({ where: { role: 'Admin', status: 'Active' } });
-      if (activeAdmins <= 1) throw new HttpError(400, 'At least one active Admin must remain', 'LAST_ADMIN');
-    }
-
-    await prisma.user.delete({ where: { id: target.id } });
-    await writeLog({
-      severity: 'Warning',
-      host: 'NetMonitor-Core',
-      ip: req.ip ?? '',
-      tag: '%AUTH-4-USER_DELETED',
-      message: `${req.user!.name} deleted account ${target.name} <${target.email}>`,
-    });
-
-    res.json({ success: true });
-  })
-);
+// No DELETE route on purpose: accounts are suspended, not deleted (user decision 2026-12-15).
+// Keeping the row preserves who did what in the Event Log, Alert acknowledgements and
+// port fault marks, and access can be restored later. A suspended account is blocked at
+// login, on every API call (middleware/auth.ts) and on the SSE stream.
 

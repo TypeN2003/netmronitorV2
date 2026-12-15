@@ -401,7 +401,9 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom Row: Top VLANs Usage & Critical Alerts Deck */}
+      {/* Bottom Row: Top VLANs Usage & Critical Alerts Deck.
+          Not for Viewers: the server sends them no alerts or VLAN traffic (ทก. 2.3.6.2.3), so both cards would be empty */}
+      {!isViewer && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Top VLANs Bar Chart */}
         <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -507,6 +509,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

@@ -57,6 +57,7 @@ export const serializeDevice = (device: Device) => ({
   model: device.model,
   location: device.location,
   rack: device.rack,
+  assetNumber: device.assetNumber,
   status: device.status,
   uptime: device.uptime,
   cpu: device.cpu,
@@ -264,6 +265,7 @@ export const serializeAccessPoint = (ap: AccessPoint) => {
     ip: ap.ip,
     mac: ap.mac,
     location: ap.location,
+    assetNumber: ap.assetNumber,
     building: ap.building,
     floor: ap.floor,
     ssidList,
@@ -298,7 +300,7 @@ export const serializeAccessPoint = (ap: AccessPoint) => {
 export const serializeAccessPointForRole = (ap: AccessPoint, role: string) => {
   const full = serializeAccessPoint(ap);
   if (role === 'Admin' || role === 'Engineer') return full;
-  const { mac: _mac, pingMs: _pingMs, lastError: _lastError, cpu: _cpu, ram: _ram, retryRate: _retryRate, ...rest } = full;
+  const { mac: _mac, assetNumber: _assetNumber, pingMs: _pingMs, lastError: _lastError, cpu: _cpu, ram: _ram, retryRate: _retryRate, ...rest } = full;
   return { ...rest, restricted: true as const };
 };
 

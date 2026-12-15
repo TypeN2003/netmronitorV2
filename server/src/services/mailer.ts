@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { env } from '../env.js';
 
 /**
- * Plain-text account mail: password-reset codes only (ทก. 2.3.6.1).
+ * Plain-text account mail: password-reset codes and sign-up verification codes (ทก. 2.3.6.1).
  * Not a notification channel; alerts go to Telegram. Configured in server/.env.
  */
 export const mailerConfigured = (): boolean =>

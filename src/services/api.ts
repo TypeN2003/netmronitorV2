@@ -54,7 +54,7 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------- token
 
 let authToken: string | null = null;
-let onUnauthorized: (() => void) | null = null;
+let onUnauthorized: ((reason?: 'idle_timeout') => void) | null = null;
 
 export const setAuthToken = (token: string | null): void => {
   authToken = token;
@@ -63,7 +63,7 @@ export const setAuthToken = (token: string | null): void => {
 export const getAuthToken = (): string | null => authToken;
 
 /** AuthContext registers a callback here so an expired token logs the user out once. */
-export const setUnauthorizedHandler = (handler: (() => void) | null): void => {
+export const setUnauthorizedHandler = (handler: ((reason?: 'idle_timeout') => void) | null): void => {
   onUnauthorized = handler;
 };
 
@@ -115,7 +115,9 @@ const request = async <T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!response.ok) {
     const data = (payload ?? {}) as { error?: string; code?: string; details?: Array<{ field: string; message: string }> };
-    if (response.status === 401 && !allowUnauthorized) onUnauthorized?.();
+    if (response.status === 401 && !allowUnauthorized) {
+      onUnauthorized?.(data.code === 'SESSION_IDLE' ? 'idle_timeout' : undefined);
+    }
     throw new ApiError(
       response.status,
       data.error || `Request failed with status ${response.status}`,
@@ -196,6 +198,7 @@ export interface DeviceInput {
   model?: string;
   location?: string;
   rack?: string;
+  assetNumber?: string;
   firmware?: string;
   config?: string;
   pollEnabled?: boolean;
@@ -239,6 +242,7 @@ export interface AccessPointInput {
   mac?: string;
   model?: string;
   location?: string;
+  assetNumber?: string;
   floorId?: string | null;
   x?: number | null;
   y?: number | null;
@@ -294,14 +298,25 @@ export const api = {
         allowUnauthorized: true,
       }),
 
-    register: (name: string, email: string, password: string, department?: string) =>
+    /** Mails a 6-digit code to the address before sign-up (ทก. 2.3.6.1). */
+    sendRegisterCode: (email: string) =>
+      request<{ success: true; verificationRequired: boolean }>('/auth/register/send-code', {
+        method: 'POST',
+        body: { email },
+        allowUnauthorized: true,
+      }),
+
+    register: (name: string, email: string, password: string, department?: string, code?: string) =>
       request<RegisterResponse>('/auth/register', {
         method: 'POST',
-        body: { name, email, password, department },
+        body: { name, email, password, department, code },
         allowUnauthorized: true,
       }),
 
     me: () => request<{ user: User }>('/auth/me', { allowUnauthorized: true }),
+
+    /** Tells the server someone is using the page; answers with the idle timeout. */
+    activity: () => request<{ idleTimeoutMinutes: number }>('/auth/activity', { method: 'POST' }),
 
     changePassword: (currentPassword: string, newPassword: string) =>
       request<{ success: true }>('/auth/change-password', {
@@ -346,7 +361,6 @@ export const api = {
         permissions?: Partial<UserPermissions>;
       }
     ) => request<User>(`/users/${id}`, { method: 'PATCH', body: input }),
-    remove: (id: string) => request<{ success: true }>(`/users/${id}`, { method: 'DELETE' }),
   },
 
   devices: {
@@ -554,7 +568,7 @@ export type StreamEvent =
   | { type: 'session'; at: string; reason: SessionEndReason };
 
 /** Why the server closed the event stream for this account. */
-export type SessionEndReason = 'account_deleted' | 'account_suspended' | 'role_changed';
+export type SessionEndReason = 'account_deleted' | 'account_suspended' | 'role_changed' | 'idle_timeout';
 
 /**
  * Subscribe to collector events so the UI updates the moment a poll finishes.

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
+import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -91,6 +92,7 @@ const TIER_BY_TYPE: Record<TopologyNode['type'], TopologyNode['tier']> = {
 
 export const TopologyPage: React.FC = () => {
   const { t } = useLanguage();
+  const { confirmDelete, deleteDialog } = useConfirmDelete();
   const {
     devices,
     portsByDevice,
@@ -305,17 +307,36 @@ export const TopologyPage: React.FC = () => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        deleteTopologyLink(selectedLinkId);
-        setSelectedLinkId(null);
+        void askDeleteLink(selectedLinkId);
       } else if (e.key === 'Escape') {
         setSelectedLinkId(null);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLinkId, deleteTopologyLink]);
 
+  /** Typed confirmation before a cable leaves the map (Delete key or the trash button). */
+  const askDeleteLink = async (linkId: string) => {
+    const link = topologyLinks.find(l => l.id === linkId);
+    if (!link) return;
+    const end = (nodeId: string, port?: string) => {
+      const label = topologyNodes.find(n => n.id === nodeId)?.label ?? nodeId;
+      return port ? `${label} (${port})` : label;
+    };
+    const ok = await confirmDelete({
+      title: t('deleteLinkTitle'),
+      details: [{ label: t('delLabelLink'), value: `${end(link.source, link.sourcePort)} ↔ ${end(link.target, link.targetPort)}` }],
+    });
+    if (!ok) return;
+    deleteTopologyLink(link.id);
+    setSelectedLinkId(null);
+  };
+
   const toggleEditMode = () => {
+    // Leaving edit mode ("Done") keeps the dragged positions, so the layout is saved too
+    if (editMode) handleSave();
     setEditMode(prev => !prev);
     cancelLinkDraft();
     setSelectedLinkId(null);
@@ -433,6 +454,7 @@ export const TopologyPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      {deleteDialog}
       {/* Top Header & Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -494,11 +516,11 @@ export const TopologyPage: React.FC = () => {
                 onClick={toggleEditMode}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
                   editMode
-                    ? 'bg-amber-600 text-white shadow-xs'
+                    ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-xs'
                     : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500'
                 }`}
               >
-                <Move className="w-3.5 h-3.5" />
+                {editMode ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Move className="w-3.5 h-3.5" />}
                 <span>{editMode ? t('exitEditMode') : t('editMode')}</span>
               </button>
 
@@ -544,14 +566,6 @@ export const TopologyPage: React.FC = () => {
                       </button>
                     ))}
                   </div>
-
-                  <button
-                    onClick={handleSave}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition-all shadow-xs"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{t('saveLayout')}</span>
-                  </button>
                 </>
               )}
             </>
@@ -596,10 +610,6 @@ export const TopologyPage: React.FC = () => {
         className={`bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm dark:shadow-2xl overflow-auto relative h-[75vh] min-h-[480px] select-none ${
           isPanning ? 'cursor-grabbing' : 'cursor-grab'
         }`}
-        style={{
-          backgroundImage: 'radial-gradient(circle, rgb(148 163 184 / 0.35) 1px, transparent 1px)',
-          backgroundSize: `${24 * zoomLevel}px ${24 * zoomLevel}px`,
-        }}
       >
         {/* Sizer: gives the scaled canvas its real scrollable footprint */}
         <div style={{ width: canvasSize.width * zoomLevel, height: canvasSize.height * zoomLevel }} className="relative">
@@ -815,10 +825,7 @@ export const TopologyPage: React.FC = () => {
                     </button>
                   ))}
                   <button
-                    onClick={() => {
-                      deleteTopologyLink(link.id);
-                      setSelectedLinkId(null);
-                    }}
+                    onClick={() => void askDeleteLink(link.id)}
                     title={t('deleteLink')}
                     className="ml-0.5 p-1.5 rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-l border-slate-200 dark:border-slate-700"
                   >
@@ -912,11 +919,17 @@ export const TopologyPage: React.FC = () => {
                 {/* Delete Node in Edit Mode */}
                 {editMode && canEdit && (
                   <button
-                    onClick={e => {
+                    onClick={async e => {
                       e.stopPropagation();
-                      if (confirm(`Remove node ${node.label}?`)) {
-                        deleteTopologyNode(node.id);
-                      }
+                      const ok = await confirmDelete({
+                        title: t('deleteNodeTitle'),
+                        message: t('deleteNodeBody'),
+                        details: [
+                          { label: t('delLabelName'), value: node.label },
+                          { label: 'IP', value: node.ip || '—' },
+                        ],
+                      });
+                      if (ok) deleteTopologyNode(node.id);
                     }}
                     className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs shadow-md hover:bg-rose-500"
                   >

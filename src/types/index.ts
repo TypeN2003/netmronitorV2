@@ -62,6 +62,8 @@ export interface NetworkDevice {
   model: string;
   location: string;
   rack: string;
+  /** Faculty asset number (เลขครุภัณฑ์); "" = not recorded. Not sent to Viewers. */
+  assetNumber?: string;
   status: 'online' | 'warning' | 'offline';
   /** Absent only on a device polled before the ICMP probe existed. */
   statusReason?: DeviceStatusReason;
@@ -213,6 +215,8 @@ export interface AccessPoint {
   /** Admin / Engineer only — a Viewer's copy has no mac, pingMs, lastError, cpu, ram, retryRate (ทก. 2.3.6.2.3) */
   mac?: string;
   location: string;
+  /** เลขครุภัณฑ์; "" = not recorded */
+  assetNumber?: string;
   building: string;
   floor: string;
   ssidList: string[];
