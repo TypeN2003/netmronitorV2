@@ -35,7 +35,7 @@ interface AuthContextType {
   ) => Promise<AuthResult & { assignedRole?: Role; code?: string }>;
   sendRegisterCode: (email: string) => Promise<AuthResult & { verificationRequired?: boolean; code?: string }>;
   requestPasswordReset: (email: string) => Promise<AuthResult & { code?: string }>;
-  resetPassword: (email: string, otp: string, newPass: string) => Promise<AuthResult>;
+  resetPassword: (email: string, otp: string, newPass: string) => Promise<AuthResult & { code?: string }>;
   changePassword: (currentPass: string, newPass: string) => Promise<AuthResult>;
   logout: () => void;
   /**
@@ -211,12 +211,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const resetPassword = async (email: string, otp: string, newPass: string): Promise<AuthResult> => {
+  const resetPassword = async (email: string, otp: string, newPass: string): Promise<AuthResult & { code?: string }> => {
     try {
       await api.auth.resetPassword(email, otp, newPass);
       return { success: true };
     } catch (error) {
-      return { success: false, error: describe(error) };
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
     }
   };
 

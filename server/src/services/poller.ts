@@ -272,7 +272,12 @@ const refreshVlanRollups = async (settings: Settings): Promise<void> => {
     where: {
       device: {
         status: { not: 'offline' },
-        OR: [{ statusReason: null }, { statusReason: { notIn: ['icmp_timeout', 'snmp_silent'] } }],
+        // isSet:false too: on MongoDB `null` does not match a field that was never written
+        OR: [
+          { statusReason: null },
+          { statusReason: { isSet: false } },
+          { statusReason: { notIn: ['icmp_timeout', 'snmp_silent'] } },
+        ],
       },
     },
     select: { vlan: true, status: true, fault: true, inTrafficMbps: true, outTrafficMbps: true },
