@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import type { User } from '@prisma/client';
 import { prisma } from '../prisma.js';
 import { verifyToken } from '../utils/jwt.js';
+import { isSessionIdle, touchSession } from '../services/session-activity.js';
 
 export type Role = 'Admin' | 'Engineer' | 'Viewer';
 
@@ -19,7 +20,7 @@ export class HttpError extends Error {
   }
 }
 
-const bearerToken = (req: Request): string | null => {
+export const bearerToken = (req: Request): string | null => {
   const header = req.headers.authorization;
   if (header && header.toLowerCase().startsWith('bearer ')) return header.slice(7).trim();
   // EventSource cannot set headers, so the SSE stream passes the token as a query param
@@ -36,6 +37,11 @@ export const requireAuth = async (req: AuthedRequest, _res: Response, next: Next
   const payload = verifyToken(token);
   if (!payload) return next(new HttpError(401, 'Session expired or token invalid', 'BAD_TOKEN'));
 
+  // Idle timeout from the Settings page (services/session-activity.ts)
+  if (await isSessionIdle(token)) {
+    return next(new HttpError(401, 'Signed out after a period of inactivity', 'SESSION_IDLE'));
+  }
+
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
   if (!user) return next(new HttpError(401, 'Account no longer exists', 'NO_USER'));
   if (user.status !== 'Active') {
@@ -43,6 +49,8 @@ export const requireAuth = async (req: AuthedRequest, _res: Response, next: Next
   }
 
   req.user = user;
+  // Changing something is user activity; background GETs (auto refresh, SSE) are not
+  if (req.method !== 'GET') touchSession(token);
   next();
 };
 

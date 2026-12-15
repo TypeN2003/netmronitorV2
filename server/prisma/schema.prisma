@@ -49,6 +49,17 @@ model PasswordReset {
   @@index([userId])
 }
 
+// Code mailed to an address before it may be used to sign up (ทก. 2.3.6.1).
+// One live code per address; the account itself is only created once the code matches.
+model EmailVerification {
+  id        String @id @map("_id")
+  email     String @unique
+  codeHash  String
+  expiresAt BigInt
+  sentAt    BigInt // for the resend cooldown
+  attempts  Int    @default(0)
+}
+
 // ---------------------------------------------------------------- inventory
 
 model Device {
@@ -61,6 +72,8 @@ model Device {
   model    String @default("")
   location String @default("-")
   rack     String @default("-")
+  // Faculty asset / inventory number (เลขครุภัณฑ์), typed by a person; "" = not recorded
+  assetNumber String @default("")
 
   // Live state, overwritten by the collector on every poll
   status         String  @default("offline") // online | warning | offline
@@ -273,6 +286,7 @@ model AccessPoint {
   pingMs              Float   @default(0)
   mac              String @default("")
   location         String @default("-")
+  assetNumber      String @default("") // เลขครุภัณฑ์
   building         String @default("-")
   floor            String @default("-")
   ssidList         String @default("[]") // JSON array

@@ -21,7 +21,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 
 ## ผลงานที่ต้องส่ง
 1. **`docs/testing/test-plan.md`**: ตารางกรณีทดสอบ `TC-xx | ข้อ ทก. | ขั้นตอน | ผลที่คาด | วิธี (อัตโนมัติ/มือ) | สภาพแวดล้อม (fake-switch / EVE-NG / อุปกรณ์จริง)`
-2. **`docs/testing/results/<วันที่>.md`**: ผลที่ได้จริง ผ่าน/ไม่ผ่าน พร้อม output หรือภาพหน้าจอ (`PROBE_SCREENSHOT`) เก็บใน `docs/testing/evidence/`
+2. **`thesis/test-results/<วันที่>.md`**: ผลที่ได้จริง ผ่าน/ไม่ผ่าน พร้อม output หรือภาพหน้าจอ (`PROBE_SCREENSHOT`) เก็บใน `thesis/test-results/evidence/`
 3. **`docs/testing/eve-ng-lab.md`**: แผน lab (Router/Firewall → Core → Distribution → Access, image ที่ใช้, config SNMP/LLDP/syslog ที่ต้องใส่) สำหรับใช้เมื่อมีเครื่อง
 4. เทสต์อัตโนมัติใหม่ใน `server/scripts/` เมื่อฟีเจอร์ใหม่ยังไม่มีเทสต์
 

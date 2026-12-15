@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   Settings,
   Eye,
-  Lock,
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -146,40 +145,20 @@ export const Sidebar: React.FC = () => {
         })}
       </div>
 
-      {/* Selected Element 2: Bottom Status & Role Clearance Notice */}
-      <div className="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 backdrop-blur-xs">
-        {isViewer ? (
-          <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-2 text-amber-800 dark:text-amber-300 text-[11px] shadow-xs">
-            <Eye className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-            <div>
-              <span className="font-semibold block">{t('viewerClearanceTitle')}</span>
-              <span className="text-[10px] text-amber-700 dark:text-amber-400 leading-tight block mt-0.5">
-                {t('viewerClearanceDesc')}
-              </span>
+      {/* Viewer only: explains why most of the menu is missing. Admin/Engineer see their role in the header. */}
+      {isViewer && (
+        <div className="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 backdrop-blur-xs">
+            <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-2 text-amber-800 dark:text-amber-300 text-[11px] shadow-xs">
+              <Eye className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <div>
+                <span className="font-semibold block">{t('viewerClearanceTitle')}</span>
+                <span className="text-[10px] text-amber-700 dark:text-amber-400 leading-tight block mt-0.5">
+                  {t('viewerClearanceDesc')}
+                </span>
+              </div>
             </div>
-          </div>
-        ) : isEngineer ? (
-          <div className="p-2.5 rounded-lg bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/50 flex items-start gap-2 text-cyan-800 dark:text-cyan-300 text-[11px] shadow-xs">
-            <Lock className="w-4 h-4 shrink-0 text-cyan-600 dark:text-cyan-400 mt-0.5" />
-            <div>
-              <span className="font-semibold block">{t('engineerAccessTitle')}</span>
-              <span className="text-[10px] text-cyan-700 dark:text-cyan-400 leading-tight block mt-0.5">
-                {t('engineerAccessDesc')}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex items-start gap-2 text-emerald-800 dark:text-emerald-300 text-[11px] shadow-xs">
-            <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-            <div>
-              <span className="font-semibold block">{t('rootAdminTitle')}</span>
-              <span className="text-[10px] text-emerald-700 dark:text-emerald-400 leading-tight block mt-0.5">
-                {t('rootAdminDesc')}
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </aside>
   );
 };

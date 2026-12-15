@@ -106,6 +106,7 @@ const deviceBaseSchema = snmpSchema.merge(sshSchema).extend({
   model: z.string().trim().max(160).optional(),
   location: z.string().trim().max(200).optional(),
   rack: z.string().trim().max(120).optional(),
+  assetNumber: z.string().trim().max(60).optional(),
   firmware: z.string().trim().max(160).optional(),
   config: z.string().max(2_000_000).optional(),
   pollEnabled: z.boolean().optional(),

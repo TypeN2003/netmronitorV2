@@ -4,7 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import {
   ShieldCheck,
   Plus,
-  Trash2,
+  Ban,
+  RotateCcw,
   Lock,
   User as UserIcon,
   Mail,
@@ -15,6 +16,8 @@ import {
   Key,
 } from 'lucide-react';
 import { User, Role } from '../types';
+import { PasswordChecklist } from '../components/auth/PasswordChecklist';
+import { isStrongPassword } from '../utils/password-policy';
 
 export const UsersPage: React.FC = () => {
   const { t } = useLanguage();
@@ -23,11 +26,30 @@ export const UsersPage: React.FC = () => {
     currentUser,
     createUser,
     updateUserRole,
-    deleteUser,
+    updateUserStatus,
     updateUserPermissions,
   } = useAuth();
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
+
+  // Admins suspend accounts instead of deleting them: the account keeps its history
+  // (Event Log, acknowledgements) and can be restored. The server blocks a suspended
+  // account at login, on every API call and on the live event stream.
+  const toggleSuspend = async (u: User) => {
+    const next = u.status === 'Active' ? 'Suspended' : 'Active';
+    const question = next === 'Suspended' ? t('confirmSuspendUser') : t('confirmReactivateUser');
+    if (!confirm(question.replace('{name}', u.name))) return;
+    setStatusBusyId(u.id);
+    const res = await updateUserStatus(u.id, next);
+    setStatusBusyId(null);
+    if (!res.success) alert(res.error);
+  };
+
+  const handleRoleChange = async (userId: string, role: Role) => {
+    const res = await updateUserRole(userId, role);
+    if (!res.success) alert(res.error);
+  };
 
   const [newUser, setNewUser] = useState({
     name: '',
@@ -49,6 +71,10 @@ export const UsersPage: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isStrongPassword(newUser.password)) {
+      alert(t('passwordWeak'));
+      return;
+    }
     const res = await createUser(newUser);
     if (!res.success) {
       alert(res.error);
@@ -157,7 +183,7 @@ export const UsersPage: React.FC = () => {
                       <select
                         value={u.role}
                         disabled={isSelf}
-                        onChange={e => updateUserRole(u.id, e.target.value as Role)}
+                        onChange={e => handleRoleChange(u.id, e.target.value as Role)}
                         className={`text-[11px] font-mono font-semibold px-2 py-1 rounded border ${getRoleBadge(
                           u.role
                         )} bg-transparent focus:outline-none cursor-pointer disabled:cursor-not-allowed`}
@@ -176,7 +202,7 @@ export const UsersPage: React.FC = () => {
                         }`}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full ${u.status === 'Active' ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
-                        {u.status}
+                        {u.status === 'Active' ? t('statusActive') : t('statusSuspended')}
                       </span>
                     </td>
 
@@ -189,15 +215,17 @@ export const UsersPage: React.FC = () => {
                     <td className="py-3 px-4 text-center">
                       {!isSelf && (
                         <button
-                          onClick={() => {
-                            if (confirm(`Remove user ${u.name}?`)) {
-                              deleteUser(u.id);
-                            }
-                          }}
-                          title={t('deleteDevice')}
-                          className="p-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 transition-colors"
+                          onClick={() => toggleSuspend(u)}
+                          disabled={statusBusyId === u.id}
+                          title={u.status === 'Active' ? t('suspendUser') : t('reactivateUser')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:opacity-50 ${
+                            u.status === 'Active'
+                              ? 'border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/40'
+                              : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-400 dark:hover:bg-emerald-950/40'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {u.status === 'Active' ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                          {u.status === 'Active' ? t('suspendUser') : t('reactivateUser')}
                         </button>
                       )}
                     </td>
@@ -256,11 +284,13 @@ export const UsersPage: React.FC = () => {
                     required
                     value={newUser.password}
                     onChange={e => setNewUser({ ...newUser, password: e.target.value })}
-                    placeholder="Temporary password"
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
+                    placeholder={t('temporaryPassword')}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none placeholder:font-sans"
                   />
                 </div>
               </div>
+
+              <PasswordChecklist password={newUser.password} />
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

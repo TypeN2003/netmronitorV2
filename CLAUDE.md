@@ -12,13 +12,13 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 
 **เวอร์ชัน 2 = ต่อกับอุปกรณ์จริงแล้ว:** มี backend ใน `server/` ดึงข้อมูลผ่าน SNMP v2c/v3 จริง
 เก็บใน MongoDB ผ่าน Prisma ไม่มี mock data และไม่ใช้ `localStorage` เก็บข้อมูลอุปกรณ์อีกแล้ว
-(เหลือแค่ธีม ภาษา และ JWT) — ทก. ข้อ 2.7.1.5–2.7.1.7 ยังบรรยาย V1 (UI + Mock Data, ยังไม่มี Express) ซึ่งเก่ากว่าโค้ดแล้ว
+(เหลือแค่ธีม ภาษา และชื่อผู้ใช้/อีเมลที่ติ๊ก "จดจำ" ไว้; JWT อยู่ใน sessionStorage ปิดแท็บ = ออกจากระบบ) — ทก. ข้อ 2.7.1.5–2.7.1.7 ยังบรรยาย V1 (UI + Mock Data, ยังไม่มี Express) ซึ่งเก่ากว่าโค้ดแล้ว
 **รับ Syslog UDP 514 ทำแล้ว** (ทก. 2.3.7.4, `server/src/services/syslog-listener.ts`): รับเฉพาะ IP ของอุปกรณ์/AP ที่ลงทะเบียน,
 เขียนเป็นชุดทุก 1 วินาที, เวลาที่เก็บ = เวลาที่รับ (นาฬิกาอุปกรณ์ในแล็บมักผิด), ตั้งพอร์ตด้วย `SYSLOG_PORT` (Linux ต้องใช้ 5514 หรือให้สิทธิ์ bind), สถานะอยู่ที่การ์ด Collector หน้าตั้งค่า
 **ดึง Config ผ่าน SSH ทำแล้ว** (ทก. 2.3.8.2, `server/src/services/ssh-config.ts`, `POST /api/backups/pull`): ส่งแค่ `terminal length 0`/`show running-config`/`exit`,
 จำ host key ครั้งแรก (TOFU) แล้วปฏิเสธถ้าเปลี่ยน, รหัส SSH/enable ไม่ถูก serialize; ตั้ง login ที่ แก้ไขอุปกรณ์ → SSH, ปุ่มดึงอยู่หน้า สำรองข้อมูล Config
 **Deploy:** VM1 Ubuntu + systemd (restart เอง) + Tailscale (SSH ระยะไกล + Funnel เปิดเว็บที่ URL ถาวรฟรี `https://netmon-web.<tailnet>.ts.net`, บริการ `netmonitor-url` ส่ง URL เข้า Telegram ทุกครั้งที่บูต)
-คู่มือ `docs/deploy-vm1.md` และ `docs/NetMonitor_Deploy_Guide.pdf`
+คู่มือ `docs/deploy-vm1.md` และ `thesis/manuals/NetMonitor_Deploy_Guide.pdf`
 ไม่ทำ: RUCKUS One API (แจ้งเตือนมีช่องทางเดียวคือ Telegram)
 
 ## Tech stack
@@ -53,7 +53,7 @@ NetMonitor: เว็บเฝ้าระวังอุปกรณ์เค�
 | `frontend` | React + Tailwind, สองภาษา, ค้นหา/กรอง, ซ่อนเมนูตามสิทธิ์ | 2.3.2, 2.3.4, 2.3.9, 2.3.10, 2.10 | ได้ |
 | `tester` | เทสต์อัตโนมัติ, แผน lab EVE-NG, ผลทดสอบ + หลักฐานใน `docs/testing/` | 2.3 ทุกข้อ, 2.5.5 | เฉพาะเทสต์/เอกสารทดสอบ |
 | `reviewer` | ตรวจ diff: บัค, สิทธิ์, ความลับ, กฎในไฟล์นี้ | 2.3.6, 2.3.11.2 | ไม่ (รายงานอย่างเดียว) |
-| `thesis-writer` | เล่มบทที่ 3–5 ภาษาไทย ใน `docs/thesis/` | 2.1–2.8 | ไม่ (เฉพาะ `docs/thesis/`) |
+| `thesis-writer` | เล่มบทที่ 3–5 ภาษาไทย ใน `thesis/manuscript/` | 2.1–2.8 | ไม่ (เฉพาะ `thesis/manuscript/`) |
 
 ลำดับงานปกติ: `lead` แตกงาน → agent ที่รับผิดชอบทำ → `reviewer` ตรวจ → `tester` ทดสอบและเก็บหลักฐาน → `thesis-writer` สรุปลงเล่ม
 
@@ -164,9 +164,10 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   เช็กคีย์ที่หายด้วยการ grep หา `t(` ทั้ง `src/` แล้วเทียบกับสองบล็อกในไฟล์นี้
 - `src/types/index.ts`: ชนิดข้อมูลทั้งหมด ต้องตรงกับ `server/src/services/serialize.ts`
 - `tools/ssh-handler/`: สคริปต์ Windows ให้ลิงก์ `ssh://` เปิด PuTTY (ตรวจรูปแบบลิงก์ก่อนส่งให้ PuTTY เสมอ)
-- `docs/`: เอกสารนำเสนอ (.docx), รูป/PDF สไลด์,
-  `NetMonitor_Installation_Guide.docx` / `.pdf` = คู่มือติดตั้งบน Ubuntu + Cloudflare Tunnel
-  (คู่มือเก่าที่อ้างว่าเป็นภาษา C ใช้ไม่ได้กับโปรเจกต์นี้)
+- **โค้ดกับเอกสารงานแยกกัน** (ผู้ใช้สั่ง 2026-12-15):
+  - `docs/` = เอกสารที่โค้ด/agent/คนทำงานใช้: `tk01.md` (ขอบเขต), `deploy-vm1.md`, `vm-setup-guide.md`, `testing/eve-ng-lab.md`, `testing/lab-configs/`, `testing/test-plan.md`
+  - `thesis/` = เอกสารวิชาการ/นำเสนอ: `manuscript/` (เล่ม, ที่ thesis-writer เขียน), `presentation/` (คู่มือนำเสนอ, สไลด์),
+    `manuals/` (คู่มือติดตั้ง .docx/.pdf บน Ubuntu; คู่มือเก่าที่อ้างว่าเป็นภาษา C ใช้ไม่ได้กับโปรเจกต์นี้), `test-results/` (ผลทดสอบ + `evidence/` สำหรับบทที่ 4)
 
 ## ข้อตกลงในการแก้โค้ด
 
@@ -251,6 +252,29 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   timeout ใช้ค่า `pingTimeoutMs` ในหน้าตั้งค่า
   **ลบลิงก์ RUCKUS One ออกแล้ว** (ช่องตั้งค่า + ปุ่มในหน้า AP) ผู้ใช้บอกว่าไม่ได้ใช้ อย่าใส่กลับโดยไม่ถาม
 - **ไม่แสดงรหัสผ่านผู้ใช้ในตาราง Users** (แม้แต่ Admin)
+- **เลขครุภัณฑ์ (`assetNumber`) ของอุปกรณ์และ AP** (ผู้ใช้อนุมัติ 2026-12-15 แม้ ทก. ไม่มีข้อตรง ๆ — อ้าง 2.3.3 / 2.3.5.1.1 แบบเดียวกับสถานที่/ตู้แร็ค)
+  คนพิมพ์เองในหน้าต่างแก้ไขอุปกรณ์ / ฟอร์ม AP, ว่าง = ไม่ได้บันทึก, ค้นหาในหน้าอุปกรณ์ได้; ไม่ส่งให้ Viewer (ตัดที่ serialize)
+- **Admin ระงับสิทธิ์ผู้ใช้แทนการลบ** (ผู้ใช้สั่ง 2026-12-15; ทก. 2.3.6.2.1 เขียน "เพิ่ม ลบ แก้ไข" — ในเล่มให้อธิบายว่า "ลบ" ทำเป็นการระงับสิทธิ์)
+  ไม่มี route `DELETE /api/users/:id` แล้ว ปุ่มในหน้า Users สลับ Active ↔ Suspended (`PATCH status`) ลง Event Log `%AUTH-4-USER_SUSPENDED` / `%AUTH-5-USER_REACTIVATED`
+  เหตุผล: เก็บประวัติว่าใครทำอะไร (Event Log, การรับทราบ Alert, การติ๊กพอร์ตเสีย) และคืนสิทธิ์ได้ บัญชีที่ถูกระงับเข้าระบบไม่ได้, token เดิมโดน 403 ทุก API, SSE ตัดทันที
+  ระงับตัวเองไม่ได้ และต้องเหลือ Admin ที่ Active อย่างน้อย 1 คน
+- **สมัครสมาชิกเองได้สิทธิ์ Viewer** (ผู้ใช้สั่ง 2026-12-15, เดิมได้ Engineer) ยกเว้นคนแรกตอนยังไม่มี Admin ที่ Active จะได้ Admin
+  Admin ค่อยเปลี่ยนสิทธิ์ให้ที่หน้า Users (`POST /api/auth/register` ใน `routes/auth.ts`)
+- **สมัครต้องยืนยันอีเมลก่อน** (ผู้ใช้สั่ง 2026-12-15, ทก. 2.3.6.1): ปุ่ม "ส่งรหัส" → `POST /api/auth/register/send-code` ส่งรหัส 6 หลักทาง `mailer.ts`
+  (เก็บ hash ในตาราง `EmailVerification` อายุ 15 นาที, ขอใหม่ได้ทุก 60 วิ, ผิดได้ 5 ครั้ง, ไม่คืนรหัสใน response) แล้ว `/register` ต้องส่ง `code` ที่ถูก
+  ไม่ได้ตั้ง SMTP = ปิดการสมัครเอง (503 `MAIL_NOT_CONFIGURED`) ยกเว้นบัญชีแรกตอนยังไม่มี Admin ที่ Active (ไม่ต้องยืนยัน ไม่งั้นเครื่องใหม่ไม่มีทางได้ Admin)
+  นี่คือข้อยกเว้นที่สองของ "แจ้งเตือนช่องทางเดียว = Telegram" (อีเมลใช้แค่รหัสรีเซ็ตรหัสผ่าน + รหัสยืนยันสมัคร)
+- **รหัสผ่านต้องปลอดภัย** (ผู้ใช้สั่ง 2026-12-15, ทก. 2.3.6.1): ≥ 8 ตัว + ตัวพิมพ์ใหญ่ + ตัวพิมพ์เล็ก + ตัวเลข + อักขระพิเศษ
+  บังคับทุกจุดที่ตั้งรหัส (สมัคร, เปลี่ยนรหัส, รีเซ็ตด้วยรหัสทางอีเมล, Admin สร้าง/ตั้งรหัสให้ผู้ใช้) ที่ `server/src/utils/password-policy.ts`
+  หน้าเว็บมีรายการติ๊กถูกสด `src/components/auth/PasswordChecklist.tsx` (กติกาชุดเดียวกันใน `src/utils/password-policy.ts` ต้องตรงกัน)
+  ไม่ตรวจตอนล็อกอิน บัญชีเดิม/บัญชีจาก seed (`admin123` ฯลฯ) ยังเข้าได้จนกว่าจะเปลี่ยนรหัส
+- **"จดจำ" ในหน้า Login = จำแค่ชื่อผู้ใช้/อีเมล** (ผู้ใช้สั่ง 2026-12-15, เดิมคือค้างการเข้าระบบ): เก็บใน localStorage `netmonitor_remembered_identifier`
+  ไม่เก็บรหัสผ่านหรือ token; token อยู่ใน sessionStorage เท่านั้น token เก่าใน localStorage ถูกลบตอนโหลดหน้า
+- **Session Timeout = ตัดเมื่อไม่ได้ใช้งาน** (ผู้ใช้สั่ง 2026-12-15, ทก. 2.10.1.11): ค่า `sessionTimeoutMinutes` ในหน้าตั้งค่ามีผลจริงแล้ว สองชั้น
+  หน้าเว็บ `components/layout/IdleWatcher.tsx` จับเมาส์/แป้น/scroll เตือนนาทีสุดท้าย แล้ว `endSession('idle_timeout')`; ระหว่างใช้งานส่ง `POST /api/auth/activity` ทุก ≤ 30 วิ
+  เซิร์ฟเวอร์ `services/session-activity.ts` จำเวลาใช้งานล่าสุดต่อ token (ใน memory) นับเฉพาะ login, request ที่ไม่ใช่ GET และ /auth/activity — GET เบื้องหลัง/SSE ไม่นับ
+  เงียบเกิน timeout + 60 วิ = 401 `SESSION_IDLE` และ token นั้นใช้ต่อไม่ได้อีก; SSE ตัดด้วย event `session` reason `idle_timeout`; restart เซิร์ฟเวอร์ = นับใหม่
+  ทุก token มี `jti` สุ่ม (สองการล็อกอินในวินาทีเดียวกันจะได้ token ต่างกัน) `JWT_EXPIRES_IN` ยังเป็นเพดานสูงสุด
 - **Alert มี 3 ระดับ** (Critical/Warning/Info) ส่วน Syslog ใช้ระดับตาม RFC 5424 ตั้งใจให้ต่างกัน
   ทก. ฉบับแก้ไขเขียนแค่ Warning/Critical แต่ผู้ใช้เลือกเก็บ Info ไว้ (ใช้กับ Recovery / แจ้งเข้าสู่ระบบ)
 - **เกณฑ์แจ้งเตือนอยู่ในตาราง Settings** (`cpuThreshold` `ramThreshold` `tempThreshold` `portUtilThreshold` `vlanTrafficThresholdMbps`)
@@ -305,11 +329,11 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 6. `80634c7`: เขียน README ใหม่
 
 หลัง commit ล่าสุด (ยังไม่ commit ณ ตอนเขียนไฟล์นี้): ลบคอลัมน์รหัสผ่านในหน้า Users,
-ซ่อนรายละเอียดอุปกรณ์และหน้า Alerts จาก Viewer ให้ตรง ทก. 2.3.6, ไฟล์สไลด์ `docs/slide-tools.png` / `.pdf`
+ซ่อนรายละเอียดอุปกรณ์และหน้า Alerts จาก Viewer ให้ตรง ทก. 2.3.6, ไฟล์สไลด์ `thesis/presentation/slide-tools.png` / `.pdf`
 
 ## ที่ยังไม่ได้ทำ / ข้อจำกัดที่รู้อยู่
 
-- **ยังไม่มีผลจริง:** Packet Loss threshold (SNMP วัดไม่ได้), Session Timeout (ของจริงคือ `JWT_EXPIRES_IN`)
+- **ยังไม่มีผลจริง:** Packet Loss threshold (SNMP วัดไม่ได้)
   — ทั้งสองจุดมีป้ายบอกในหน้าจอแล้วว่ายังไม่มีผล
 - **ทราฟฟิก VLAN = ผลรวมพอร์ตที่ access/PVID อยู่ใน VLAN นั้น** (ไม่มี counter ต่อ VLAN จริง) trunk นับเข้าแค่ native VLAN
 - **อุณหภูมิ `null` = อุปกรณ์ไม่มี sensor ที่อ่านได้** หน้าจอขึ้น "—" ไม่ใช่ 0°C; ในตาราง TelemetrySample เก็บเป็น 0 และกราฟข้ามค่า 0
@@ -333,5 +357,5 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **พอร์ตของแต่ละอุปกรณ์เขียนใน transaction เดียว** (เดิม `Promise.all` ทำให้ Socket timeout เมื่อ poll หลายตัวพร้อมกัน)
 - **Tailscale Funnel ยังไม่ได้ทดลองบน VM จริง:** SSE ผ่าน Funnel ควรใช้ได้ (relay TCP + proxy ในเครื่อง) แต่ยังไม่ยืนยัน ถ้าไม่ผ่าน หน้าเว็บมี interval สำรองทุก `snmpInterval`; แบนด์วิดท์ Funnel ถูกจำกัด (Tailscale ไม่ประกาศตัวเลข)
 - **ภาษาไทยยังไม่ครบทุกหน้า:** ยังมีข้อความภาษาอังกฤษพิมพ์ตรงในหลายหน้า (คำอธิบายใต้หัวข้อ, ป้ายในตาราง)
-- **คู่มือนำเสนอ `docs/NetMonitor_Presentation_Guide.docx` ล้าสมัย:** ยังเขียนว่า Polling 30 วินาที, การ์ด AP บน Dashboard,
+- **คู่มือนำเสนอ `thesis/presentation/NetMonitor_Presentation_Guide.docx` ล้าสมัย:** ยังเขียนว่า Polling 30 วินาที, การ์ด AP บน Dashboard,
   นำเข้า Config แบบ deploy, Viewer ดู Alerts ได้

@@ -71,6 +71,14 @@ export const BackupManager: React.FC = () => {
   const [diffModalBackup, setDiffModalBackup] = useState<ConfigBackup | null>(null);
   const [restoreConfirmBackup, setRestoreConfirmBackup] = useState<ConfigBackup | null>(null);
   const [deleteConfirmBackup, setDeleteConfirmBackup] = useState<ConfigBackup | null>(null);
+  // Deleting a backup is permanent, so the button stays locked until the word is typed
+  const [deleteTyped, setDeleteTyped] = useState('');
+  const DELETE_WORD = 'DELETE';
+  const deleteWordOk = deleteTyped.trim().toUpperCase() === DELETE_WORD;
+  const closeDeleteDialog = () => {
+    setDeleteConfirmBackup(null);
+    setDeleteTyped('');
+  };
 
   // Progress modal for Global Backup
   const [showGlobalProgress, setShowGlobalProgress] = useState(false);
@@ -117,13 +125,13 @@ export const BackupManager: React.FC = () => {
 
   // Delete Backup
   const handleConfirmDelete = async () => {
-    if (!deleteConfirmBackup) return;
+    if (!deleteConfirmBackup || !deleteWordOk) return;
     if (!isAdmin) {
       alert(t('backupDeleteAdminOnly'));
       return;
     }
     const res = await deleteBackup(deleteConfirmBackup.id);
-    setDeleteConfirmBackup(null);
+    closeDeleteDialog();
     showNotification(res.success ? t('backupDeleted') : res.error || t('backupDeleteFailed'));
   };
 
@@ -556,8 +564,11 @@ export const BackupManager: React.FC = () => {
                         {isAdmin && (
                           <button
                             type="button"
-                            onClick={() => setDeleteConfirmBackup(bk)}
-                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-300 hover:text-rose-600 transition-colors"
+                            onClick={() => {
+                              setDeleteTyped('');
+                              setDeleteConfirmBackup(bk);
+                            }}
+                            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 hover:text-rose-700 transition-colors"
                             title={t('deleteBackup')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -654,7 +665,7 @@ export const BackupManager: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Split className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
                 <span className="font-bold text-sm">
-                  Visual Diff: Backup [{diffModalBackup.versionTag}] vs Current Running-Config
+                  {t('diffTitle').replace('{version}', diffModalBackup.versionTag)}
                 </span>
               </div>
               <button
@@ -668,10 +679,10 @@ export const BackupManager: React.FC = () => {
             <div className="p-4 overflow-y-auto flex-1 space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-200 dark:border-slate-800">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  Target Device: {diffModalBackup.deviceName} ({diffModalBackup.deviceIp})
+                  {t('diffTargetDevice')}: {diffModalBackup.deviceName} ({diffModalBackup.deviceIp})
                 </span>
                 <span className="text-slate-500 dark:text-slate-400">
-                  Green = in backup archive • Red = in current running-config
+                  {t('diffLegend')}
                 </span>
               </div>
 
@@ -728,7 +739,7 @@ export const BackupManager: React.FC = () => {
                 onClick={() => setDiffModalBackup(null)}
                 className="px-4 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold"
               >
-                Close
+                {t('diffClose')}
               </button>
             </div>
           </div>
@@ -800,7 +811,7 @@ export const BackupManager: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-                  Delete Backup Snapshot?
+                  {t('deleteBackupTitle')}
                 </h3>
                 <p className="text-xs text-slate-500">{t('deleteBackupConfirm')}</p>
               </div>
@@ -808,33 +819,56 @@ export const BackupManager: React.FC = () => {
 
             <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-1 font-mono">
               <div>
-                <span className="text-slate-500">Version:</span>{' '}
+                <span className="text-slate-500">{t('deleteBackupVersion')}:</span>{' '}
                 <span className="font-bold text-slate-800 dark:text-white">
                   {deleteConfirmBackup.versionTag}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500">Device:</span>{' '}
+                <span className="text-slate-500">{t('deleteBackupDevice')}:</span>{' '}
                 <span>
                   {deleteConfirmBackup.deviceName} ({deleteConfirmBackup.deviceIp})
                 </span>
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <label htmlFor="delete-backup-confirm" className="block text-xs text-slate-600 dark:text-slate-300">
+                {t('typeToConfirmDelete').split('{word}')[0]}
+                <span className="font-mono font-bold text-rose-600 dark:text-rose-400">{DELETE_WORD}</span>
+                {t('typeToConfirmDelete').split('{word}')[1]}
+              </label>
+              <input
+                id="delete-backup-confirm"
+                type="text"
+                autoFocus
+                autoComplete="off"
+                value={deleteTyped}
+                onChange={e => setDeleteTyped(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && deleteWordOk) handleConfirmDelete();
+                  if (e.key === 'Escape') closeDeleteDialog();
+                }}
+                placeholder={DELETE_WORD}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:border-rose-500"
+              />
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDeleteConfirmBackup(null)}
+                onClick={closeDeleteDialog}
                 className="px-3.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold"
               >
-                Cancel
+                {t('cancel')}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm"
+                disabled={!deleteWordOk}
+                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-rose-600"
               >
-                Permanently Delete
+                {t('deleteBackupPermanently')}
               </button>
             </div>
           </div>

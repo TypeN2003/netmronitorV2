@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -59,6 +60,7 @@ const sumPorts = (vlans: VlanInfo[]) => vlans.reduce((s, v) => s + v.activePorts
 
 export const VlansPage: React.FC = () => {
   const { t } = useLanguage();
+  const { confirmDelete, deleteDialog } = useConfirmDelete();
   const { vlans, floors, vlanRules, devices, portsByDevice, accessPoints, reapplyVlanRules, deleteVlanRule } =
     useNetworkData();
   const { isAdmin, isEngineer } = useAuth();
@@ -474,7 +476,12 @@ export const VlansPage: React.FC = () => {
                           </button>
                           <button
                             onClick={async () => {
-                              if (!window.confirm(`${t('vlanRuleDeleteConfirm')} "${rule.name}"?`)) return;
+                              const ok = await confirmDelete({
+                                title: t('deleteVlanRuleTitle'),
+                                message: t('deleteVlanRuleBody'),
+                                details: [{ label: t('delLabelName'), value: rule.name }],
+                              });
+                              if (!ok) return;
                               const res = await deleteVlanRule(rule.id);
                               if (!res.success) flash(res.error ?? t('vlanSaveFailed'));
                             }}

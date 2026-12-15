@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
+import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import { ConfigImportModal } from '../components/devices/ConfigImportModal';
@@ -32,6 +33,7 @@ import {
 
 export const DevicesPage: React.FC = () => {
   const { t } = useLanguage();
+  const { confirmDelete, deleteDialog } = useConfirmDelete();
   const {
     devices,
     portsByDevice,
@@ -68,7 +70,7 @@ export const DevicesPage: React.FC = () => {
   // Modal States
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [quickBackupMessage, setQuickBackupMessage] = useState<string | null>(null);
-  const [editingLocation, setEditingLocation] = useState<{ device: NetworkDevice; location: string; rack: string } | null>(null);
+  const [editingLocation, setEditingLocation] = useState<{ device: NetworkDevice; location: string; rack: string; assetNumber: string } | null>(null);
   // The SNMP half of the device dialog, kept separate so it can be reused as-is
   const [editSnmp, setEditSnmp] = useState<SnmpFormValues>(EMPTY_SNMP_FORM);
   const [editProbe, setEditProbe] = useState<SnmpProbeResult | null>(null);
@@ -89,7 +91,8 @@ export const DevicesPage: React.FC = () => {
       d.model.toLowerCase().includes(q) ||
       d.vendor.toLowerCase().includes(q) ||
       d.location.toLowerCase().includes(q) ||
-      d.rack.toLowerCase().includes(q);
+      d.rack.toLowerCase().includes(q) ||
+      (d.assetNumber ?? '').toLowerCase().includes(q);
     const matchesType = selectedType === 'all' || d.type === selectedType;
     const matchesStatus = selectedStatus === 'all' || d.status === selectedStatus;
     const matchesLocation = selectedLocation === 'all' || d.location === selectedLocation;
@@ -116,7 +119,7 @@ export const DevicesPage: React.FC = () => {
    * blank keeps whatever the server already has, and typing a value replaces it.
    */
   const openDeviceDialog = (device: NetworkDevice) => {
-    setEditingLocation({ device, location: device.location, rack: device.rack });
+    setEditingLocation({ device, location: device.location, rack: device.rack, assetNumber: device.assetNumber ?? '' });
     setEditSnmp({
       ...EMPTY_SNMP_FORM,
       snmpVersion: device.snmpVersion ?? '2c',
@@ -196,6 +199,7 @@ export const DevicesPage: React.FC = () => {
     const res = await updateDevice(editingLocation.device.id, {
       location: editingLocation.location.trim(),
       rack: editingLocation.rack.trim(),
+      assetNumber: editingLocation.assetNumber.trim(),
       ...snmpUpdates,
       ...sshUpdates,
     });
@@ -268,6 +272,7 @@ export const DevicesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {deleteDialog}
       {connectionError && (
         <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs flex items-start gap-2">
           <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
@@ -424,8 +429,16 @@ export const DevicesPage: React.FC = () => {
               openDeviceDialog(device);
             }}
             onBackup={() => handleQuickBackup(device)}
-            onDelete={() => {
-              if (confirm(`${t('deleteDeviceConfirm')} ${device.name}?`)) {
+            onDelete={async () => {
+              const ok = await confirmDelete({
+                title: t('deleteDeviceTitle'),
+                message: t('deleteDeviceBody'),
+                details: [
+                  { label: t('delLabelName'), value: device.name },
+                  { label: 'IP', value: device.ip },
+                ],
+              });
+              if (ok) {
                 setDetailId(null);
                 deleteDevice(device.id);
               }
@@ -622,6 +635,18 @@ export const DevicesPage: React.FC = () => {
                   onChange={e => setEditingLocation({ ...editingLocation, rack: e.target.value })}
                   placeholder="Rack-B3 (Unit 10)"
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('assetNumber')}</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={editingLocation.assetNumber}
+                  onChange={e => setEditingLocation({ ...editingLocation, assetNumber: e.target.value })}
+                  placeholder={t('assetNumberPlaceholder')}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-1 focus:ring-cyan-500 placeholder:font-sans"
                 />
               </div>
 

@@ -3,7 +3,9 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
-import { Activity, Lock, Mail, AlertCircle, Sun, Moon, ArrowRight, Loader2 } from 'lucide-react';
+import { Activity, Lock, User as UserIcon, AlertCircle, Sun, Moon, ArrowRight, Loader2 } from 'lucide-react';
+
+const REMEMBERED_ID_KEY = 'netmonitor_remembered_identifier';
 
 export const LoginPage: React.FC = () => {
   const { login, sessionEndReason } = useAuth();
@@ -14,10 +16,12 @@ export const LoginPage: React.FC = () => {
   // Credentials are verified by the collector, so nothing is pre-filled here.
   // The first account comes from `npm run db:seed` on the server, or from Register
   // (the first registrant becomes Admin while no Admin exists).
-  const [emailOrUser, setEmailOrUser] = useState('');
+  // "Remember" keeps only the username/email in this browser, never the password or the
+  // session token, so the next visit starts with the field filled in.
+  const [emailOrUser, setEmailOrUser] = useState(() => localStorage.getItem(REMEMBERED_ID_KEY) ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(() => localStorage.getItem(REMEMBERED_ID_KEY) !== null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -25,8 +29,12 @@ export const LoginPage: React.FC = () => {
     setError('');
     setIsSubmitting(true);
     try {
-      const res = await login(emailOrUser, password, rememberMe);
-      if (res.success) navigate('/dashboard');
+      const res = await login(emailOrUser, password);
+      if (res.success) {
+        if (rememberMe) localStorage.setItem(REMEMBERED_ID_KEY, emailOrUser.trim());
+        else localStorage.removeItem(REMEMBERED_ID_KEY);
+        navigate('/dashboard');
+      }
       else setError(res.error || 'Authentication failed');
     } finally {
       setIsSubmitting(false);
@@ -88,7 +96,11 @@ export const LoginPage: React.FC = () => {
             <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>
-                {sessionEndReason === 'account_deleted' ? t('sessionEndedAccountDeleted') : t('sessionEndedAccountSuspended')}
+                {sessionEndReason === 'account_deleted'
+                  ? t('sessionEndedAccountDeleted')
+                  : sessionEndReason === 'idle_timeout'
+                  ? t('sessionEndedIdle')
+                  : t('sessionEndedAccountSuspended')}
               </span>
             </div>
           )}
@@ -104,28 +116,20 @@ export const LoginPage: React.FC = () => {
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">{t('usernameOrEmail')}</label>
               <div className="relative">
-                <Mail className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+                <UserIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
                   required
                   value={emailOrUser}
                   onChange={e => setEmailOrUser(e.target.value)}
-                  placeholder="admin@netmonitor.internal"
-                  className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 transition-all font-mono"
+                  placeholder={t('usernameOrEmail')}
+                  className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 transition-all font-mono placeholder:font-sans"
                 />
               </div>
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">{t('password')}</label>
-                <Link
-                  to="/forgot-password"
-                  className="text-xs text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors hover:underline"
-                >
-                  {t('forgotPasswordLink')}
-                </Link>
-              </div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">{t('password')}</label>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
                 <input
@@ -136,6 +140,14 @@ export const LoginPage: React.FC = () => {
                   placeholder="••••••••"
                   className="w-full bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 transition-all font-mono"
                 />
+              </div>
+              <div className="flex justify-end mt-1.5">
+                <Link
+                  to="/forgot-password"
+                  className="text-xs text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors hover:underline"
+                >
+                  {t('forgotPasswordLink')}
+                </Link>
               </div>
             </div>
 
@@ -166,14 +178,7 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* First-run hint: where the very first account comes from */}
-          <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-700/80">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center leading-relaxed">
-              {t('firstRunHint')}
-            </p>
-          </div>
-
-          <div className="mt-5 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-700/80 text-center text-xs text-slate-500 dark:text-slate-400">
             {t('noAccount')}{' '}
             <Link to="/register" className="text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 font-semibold underline underline-offset-2">
               {t('registerHere')}

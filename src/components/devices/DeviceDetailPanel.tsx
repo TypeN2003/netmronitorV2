@@ -141,6 +141,9 @@ export const DeviceDetailPanel: React.FC<DeviceDetailPanelProps> = ({
               {dash(device.location)}
               <span className="block text-[10px] font-normal text-slate-400">{dash(device.rack)}</span>
             </Row>
+            <Row label={t('assetNumber')}>
+              <span className="font-mono">{dash(device.assetNumber)}</span>
+            </Row>
             <Row label={t('uptime')}>
               <span className="font-mono">{offline ? '—' : dash(device.uptime)}</span>
             </Row>

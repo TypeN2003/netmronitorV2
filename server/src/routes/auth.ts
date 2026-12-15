@@ -13,6 +13,9 @@ import { DEFAULT_PERMISSIONS } from '../services/permissions.js';
 import { writeLog } from '../services/logs.js';
 import { getSettings } from '../services/settings.js';
 import { notifySecurityEvent } from '../services/telegram.js';
+import { strongPassword } from '../utils/password-policy.js';
+import { randomInt } from 'node:crypto';
+import { idleTimeoutMinutes, touchSession } from '../services/session-activity.js';
 
 export const authRouter = Router();
 
@@ -28,9 +31,21 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters'),
   email: z.string().trim().email('Enter a valid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: strongPassword,
   department: z.string().trim().optional(),
+  // The 6-digit code mailed by /register/send-code. Optional only for the very first
+  // account on a server without mail set up (see register below).
+  code: z.string().trim().max(12).optional(),
 });
+
+// Sign-up e-mail verification (ทก. 2.3.6.1, user decision 2026-12-15)
+const VERIFY_TTL_MS = 15 * 60 * 1000;
+const VERIFY_RESEND_MS = 60 * 1000;
+const VERIFY_MAX_ATTEMPTS = 5;
+
+/** No active Admin yet = this server is being set up; the first account must stay possible without mail. */
+const isBootstrap = async (): Promise<boolean> =>
+  (await prisma.user.count({ where: { role: 'Admin', status: 'Active' } })) === 0;
 
 // ---------------------------------------------------------------- POST /api/auth/login
 
@@ -97,10 +112,77 @@ authRouter.post(
       void notifySecurityEvent(heading, rows);
     }
 
-    res.json({
-      token: generateToken({ sub: updated.id, role: updated.role, email: updated.email }),
-      user: serializeUser(updated),
+    const token = generateToken({ sub: updated.id, role: updated.role, email: updated.email });
+    touchSession(token);
+    res.json({ token, user: serializeUser(updated) });
+  })
+);
+
+// ---------------------------------------------------------------- POST /api/auth/register/send-code
+
+/**
+ * Mail a 6-digit code to the address someone wants to sign up with. The account is only
+ * created by /register once that code comes back, which proves the mailbox is theirs.
+ * The code is stored hashed and never returned in the response.
+ */
+authRouter.post(
+  '/register/send-code',
+  asyncHandler(async (req, res) => {
+    const { email: rawEmail } = z.object({ email: z.string().trim().email('Enter a valid email address') }).parse(req.body);
+    const email = rawEmail.toLowerCase();
+
+    if (await prisma.user.findFirst({ where: { email } })) {
+      throw new HttpError(409, 'This email is already registered', 'EMAIL_TAKEN');
+    }
+
+    if (!mailerConfigured()) {
+      // First account on a fresh server: allowed without mail, otherwise nobody could ever become Admin
+      if (await isBootstrap()) {
+        res.json({ success: true, verificationRequired: false });
+        return;
+      }
+      throw new HttpError(
+        503,
+        'Sign-up needs e-mail verification, but mail is not set up on this server. Ask an Admin to create your account.',
+        'MAIL_NOT_CONFIGURED'
+      );
+    }
+
+    const existing = await prisma.emailVerification.findUnique({ where: { email } });
+    if (existing && Date.now() - Number(existing.sentAt) < VERIFY_RESEND_MS) {
+      const wait = Math.ceil((VERIFY_RESEND_MS - (Date.now() - Number(existing.sentAt))) / 1000);
+      throw new HttpError(429, `Please wait ${wait} seconds before asking for another code`, 'RESEND_TOO_SOON');
+    }
+
+    const code = String(randomInt(100000, 1000000));
+    const now = Date.now();
+    await prisma.emailVerification.deleteMany({ where: { email } });
+    await prisma.emailVerification.create({
+      data: { id: uid('ver'), email, codeHash: sha256(code), expiresAt: BigInt(now + VERIFY_TTL_MS), sentAt: BigInt(now) },
     });
+
+    try {
+      await sendMail(
+        email,
+        'NetMonitor: รหัสยืนยันอีเมล / e-mail verification code',
+        `รหัสยืนยันอีเมลสำหรับสมัครใช้งาน NetMonitor (ใช้ได้ 15 นาที):\nYour NetMonitor sign-up verification code (valid 15 minutes):\n\n${code}\n\nถ้าคุณไม่ได้สมัคร ไม่ต้องทำอะไร / If you did not sign up, ignore this message.`
+      );
+    } catch (error) {
+      // Let them try again straight away instead of waiting out the cooldown
+      await prisma.emailVerification.deleteMany({ where: { email } });
+      console.error('[mail] verification code not sent:', error instanceof Error ? error.message : error);
+      throw new HttpError(502, 'The verification e-mail could not be sent. Check the address and try again.', 'MAIL_FAILED');
+    }
+
+    await writeLog({
+      severity: 'Info',
+      host: 'NetMonitor-Core',
+      ip: req.ip ?? '',
+      tag: '%AUTH-6-VERIFY_CODE_SENT',
+      message: `Sign-up verification code sent to <${email}> (valid 15 minutes)`,
+    });
+
+    res.json({ success: true, verificationRequired: true });
   })
 );
 
@@ -109,16 +191,47 @@ authRouter.post(
 authRouter.post(
   '/register',
   asyncHandler(async (req, res) => {
-    const { name, email, password, department } = registerSchema.parse(req.body);
+    const { name, email, password, department, code } = registerSchema.parse(req.body);
 
     const existingEmail = await prisma.user.findFirst({ where: { email: email.toLowerCase() } });
     if (existingEmail) throw new HttpError(409, 'This email is already registered', 'EMAIL_TAKEN');
     const existingName = await prisma.user.findFirst({ where: { name } });
     if (existingName) throw new HttpError(409, 'This username is already taken', 'NAME_TAKEN');
 
+    // The address must be proven with the mailed code. The only exception is the first
+    // account on a server that has no mail set up.
+    const lowerEmail = email.toLowerCase();
+    if (mailerConfigured()) {
+      if (!code) throw new HttpError(400, 'Enter the verification code sent to your e-mail', 'CODE_REQUIRED');
+      const pending = await prisma.emailVerification.findUnique({ where: { email: lowerEmail } });
+      if (!pending) throw new HttpError(400, 'Ask for a verification code first', 'NO_CODE');
+      if (Date.now() > Number(pending.expiresAt)) {
+        await prisma.emailVerification.delete({ where: { id: pending.id } });
+        throw new HttpError(400, 'The verification code has expired (15 minutes). Ask for a new one.', 'CODE_EXPIRED');
+      }
+      if (pending.attempts >= VERIFY_MAX_ATTEMPTS) {
+        await prisma.emailVerification.delete({ where: { id: pending.id } });
+        throw new HttpError(429, 'Too many wrong codes. Ask for a new one.', 'TOO_MANY_ATTEMPTS');
+      }
+      if (pending.codeHash !== sha256(code)) {
+        await prisma.emailVerification.update({ where: { id: pending.id }, data: { attempts: { increment: 1 } } });
+        const left = VERIFY_MAX_ATTEMPTS - pending.attempts - 1;
+        throw new HttpError(400, `Wrong verification code (${left} tries left)`, 'CODE_INVALID');
+      }
+      await prisma.emailVerification.delete({ where: { id: pending.id } });
+    } else if (!(await isBootstrap())) {
+      throw new HttpError(
+        503,
+        'Sign-up needs e-mail verification, but mail is not set up on this server. Ask an Admin to create your account.',
+        'MAIL_NOT_CONFIGURED'
+      );
+    }
+
     // Bootstrap policy: the first account, or the first one when no Admin is left, is an Admin.
+    // Everyone else who signs up on their own starts as a read-only Viewer (user decision
+    // 2026-12-15); an Admin raises the role on the Users page when it is needed.
     const adminCount = await prisma.user.count({ where: { role: 'Admin', status: 'Active' } });
-    const role = adminCount === 0 ? 'Admin' : 'Engineer';
+    const role = adminCount === 0 ? 'Admin' : 'Viewer';
 
     const now = nowTimestamp();
     const user = await prisma.user.create({
@@ -152,6 +265,21 @@ authRouter.post(
   })
 );
 
+// ---------------------------------------------------------------- POST /api/auth/activity
+
+/**
+ * The browser calls this while someone is using the page (mouse, keyboard), at most every
+ * 30 s. Being a POST, requireAuth records it as activity. Answers with the idle timeout so
+ * the page can warn before it signs out.
+ */
+authRouter.post(
+  '/activity',
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    res.json({ idleTimeoutMinutes: await idleTimeoutMinutes() });
+  })
+);
+
 // ---------------------------------------------------------------- GET /api/auth/me
 
 authRouter.get(
@@ -170,7 +298,7 @@ authRouter.post(
   asyncHandler(async (req: AuthedRequest, res) => {
     const schema = z.object({
       currentPassword: z.string().min(1),
-      newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+      newPassword: strongPassword,
     });
     const { currentPassword, newPassword } = schema.parse(req.body);
     const user = req.user!;
@@ -259,7 +387,7 @@ authRouter.post(
     const schema = z.object({
       email: z.string().trim().email(),
       otp: z.string().trim().min(1, 'Enter the code from the previous step'),
-      newPassword: z.string().min(8, 'Password must be at least 8 characters'),
+      newPassword: strongPassword,
     });
     const { email, otp, newPassword } = schema.parse(req.body);
 

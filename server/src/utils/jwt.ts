@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import { env } from '../env.js';
 
 export interface TokenPayload {
@@ -7,8 +8,15 @@ export interface TokenPayload {
   email: string;
 }
 
+// jwtid makes every sign-in a distinct token, even for the same user in the same second.
+// The idle timeout (services/session-activity.ts) tracks sessions by token, so two
+// sign-ins must never share one.
 export const generateToken = (payload: TokenPayload): string =>
-  jwt.sign(payload, env.jwtSecret, { algorithm: 'HS256', expiresIn: env.jwtExpiresIn } as jwt.SignOptions);
+  jwt.sign(payload, env.jwtSecret, {
+    algorithm: 'HS256',
+    expiresIn: env.jwtExpiresIn,
+    jwtid: randomUUID(),
+  } as jwt.SignOptions);
 
 /** Returns null for an expired, tampered or malformed token. */
 export const verifyToken = (token: string): TokenPayload | null => {

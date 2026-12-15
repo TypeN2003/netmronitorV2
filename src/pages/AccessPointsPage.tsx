@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -11,6 +12,7 @@ import {
   Upload,
   ImageOff,
   Move,
+  CheckCircle,
   X,
   MapPin,
   CheckCircle2,
@@ -60,6 +62,7 @@ const StatusDot: React.FC<{ ap: AccessPoint; size?: 'sm' | 'md' }> = ({ ap, size
 
 export const AccessPointsPage: React.FC = () => {
   const { t } = useLanguage();
+  const { confirmDelete, deleteDialog } = useConfirmDelete();
   const {
     accessPoints,
     floors,
@@ -75,6 +78,11 @@ export const AccessPointsPage: React.FC = () => {
   const canEdit = isAdmin || isEngineer;
 
   const [floorId, setFloorId] = useState<string | null>(null);
+  /** AP dots only move in edit mode, so a click on the plan never shifts one by accident */
+  const [editingLayout, setEditingLayout] = useState(false);
+  useEffect(() => {
+    setEditingLayout(false);
+  }, [floorId]);
   const [selectedApId, setSelectedApId] = useState<string | null>(null);
   /** An unplaced AP waiting for a click on the plan */
   const [placingApId, setPlacingApId] = useState<string | null>(null);
@@ -151,7 +159,7 @@ export const AccessPointsPage: React.FC = () => {
    */
   const startDrag = (e: React.PointerEvent, ap: AccessPoint) => {
     e.stopPropagation();
-    if (!canEdit || placingApId) {
+    if (!canEdit || placingApId || !editingLayout) {
       setSelectedApId(ap.id);
       return;
     }
@@ -225,14 +233,27 @@ export const AccessPointsPage: React.FC = () => {
   };
 
   const handleDeleteAp = async (ap: AccessPoint) => {
-    if (!window.confirm(`${t('apDeleteConfirm')} ${ap.name}?`)) return;
+    const ok = await confirmDelete({
+      title: t('deleteApTitle'),
+      details: [
+        { label: t('delLabelName'), value: ap.name },
+        { label: 'IP', value: ap.ip || '—' },
+      ],
+    });
+    if (!ok) return;
     const result = await deleteAccessPoint(ap.id);
     if (!result.success) flash(false, result.error ?? t('apSaveFailed'));
     if (selectedApId === ap.id) setSelectedApId(null);
   };
 
   const handleDeleteFloor = async () => {
-    if (!floor || !window.confirm(`${t('floorDeleteConfirm')} ${floor.building} / ${floor.name}?`)) return;
+    if (!floor) return;
+    const ok = await confirmDelete({
+      title: t('deleteFloorTitle'),
+      message: t('floorDeleteConfirm'),
+      details: [{ label: t('delLabelFloor'), value: `${floor.building} / ${floor.name}` }],
+    });
+    if (!ok) return;
     const result = await deleteFloor(floor.id);
     if (!result.success) flash(false, result.error ?? t('apSaveFailed'));
   };
@@ -242,6 +263,7 @@ export const AccessPointsPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {deleteDialog}
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -354,18 +376,32 @@ export const AccessPointsPage: React.FC = () => {
                   </h2>
                   {canEdit && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {placed.length > 0 && (
-                        <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {placed.length > 0 && editingLayout && (
+                        <span className="flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
                           <Move className="w-3.5 h-3.5" />
                           {t('apDragHint')}
                         </span>
                       )}
+                      {/* Edit mode holds the layout tools: drag APs and replace the floor image */}
+                      {editingLayout && (
+                        <button
+                          onClick={() => uploadRef.current?.click()}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          {floor.hasImage ? t('floorReplaceImage') : t('floorUploadImage')}
+                        </button>
+                      )}
                       <button
-                        onClick={() => uploadRef.current?.click()}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                        onClick={() => setEditingLayout(v => !v)}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                          editingLayout
+                            ? 'bg-cyan-600 border-cyan-600 text-white hover:bg-cyan-500'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
                       >
-                        <Upload className="w-3.5 h-3.5" />
-                        {floor.hasImage ? t('floorReplaceImage') : t('floorUploadImage')}
+                        {editingLayout ? <CheckCircle className="w-3.5 h-3.5" /> : <Move className="w-3.5 h-3.5" />}
+                        {editingLayout ? t('apEditLayoutDone') : t('apEditLayout')}
                       </button>
                       <button
                         onClick={() => setFloorModal({ floor })}
@@ -429,9 +465,9 @@ export const AccessPointsPage: React.FC = () => {
                       <div
                         key={ap.id}
                         style={{ left: `${pos.x * 100}%`, top: `${pos.y * 100}%` }}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center touch-none ${
-                          canEdit ? (dragging?.id === ap.id ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'
-                        } ${selected || dragging?.id === ap.id ? 'z-20' : 'z-10'}`}
+                        className={`group absolute -translate-x-1/2 -translate-y-1/2 touch-none ${
+                          canEdit && editingLayout ? (dragging?.id === ap.id ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'
+                        } ${selected || dragging?.id === ap.id ? 'z-20' : 'z-10 hover:z-30'}`}
                         onPointerDown={e => startDrag(e, ap)}
                         onClick={e => e.stopPropagation()}
                         title={`${ap.name} · ${ap.ip} · ${ap.status === 'online' ? t('apUp') : t('apDown')}`}
@@ -439,10 +475,11 @@ export const AccessPointsPage: React.FC = () => {
                         <span className={selected ? 'ring-4 ring-cyan-400/50 rounded-full' : ''}>
                           <StatusDot ap={ap} />
                         </span>
+                        {/* Name only on hover (or while selected / dragged), so the plan stays readable */}
                         <span
-                          className={`mt-0.5 px-1 rounded text-[9px] font-semibold whitespace-nowrap shadow-sm ${
+                          className={`absolute top-full left-1/2 -translate-x-1/2 mt-0.5 px-1 rounded text-[9px] font-semibold whitespace-nowrap shadow-sm pointer-events-none ${
                             ap.status === 'online' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                          }`}
+                          } ${selected || dragging?.id === ap.id ? 'block' : 'hidden group-hover:block'}`}
                         >
                           {ap.name}
                         </span>
@@ -488,6 +525,12 @@ export const AccessPointsPage: React.FC = () => {
                     <dd className="col-span-2 font-mono">{selectedAp.status === 'online' && typeof selectedAp.pingMs === 'number' ? `${selectedAp.pingMs} ms` : '—'}</dd>
                     <dt className="text-slate-400">{t('apLastSeen')}</dt>
                     <dd className="col-span-2 font-mono">{selectedAp.lastSeen === 'Never' ? t('apNeverSeen') : selectedAp.lastSeen}</dd>
+                    {selectedAp.assetNumber && (
+                      <>
+                        <dt className="text-slate-400">{t('assetNumber')}</dt>
+                        <dd className="col-span-2 font-mono">{selectedAp.assetNumber}</dd>
+                      </>
+                    )}
                     {selectedAp.location && selectedAp.location !== '-' && (
                       <>
                         <dt className="text-slate-400">{t('location')}</dt>
@@ -749,6 +792,7 @@ const ApModal: React.FC<{
   const [floorId, setFloorId] = useState<string>(ap?.floorId ?? defaultFloorId ?? '');
   const [location, setLocation] = useState(ap?.location && ap.location !== '-' ? ap.location : '');
   const [model, setModel] = useState(ap?.model ?? '');
+  const [assetNumber, setAssetNumber] = useState(ap?.assetNumber ?? '');
   const [probe, setProbe] = useState<ApProbe | null>(null);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -779,6 +823,7 @@ const ApModal: React.FC<{
         ip: ip.trim(),
         location: location.trim() || undefined,
         model: model.trim() || undefined,
+        assetNumber: assetNumber.trim(),
         // Moving to another floor drops the old position; it is placed again on the new plan
         ...(floorId !== (ap?.floorId ?? '') ? { floorId: floorId || null, x: null, y: null } : {}),
       },
@@ -816,9 +861,13 @@ const ApModal: React.FC<{
             <span className="block mb-1 font-medium text-slate-600 dark:text-slate-400">{t('location')}</span>
             <input value={location} onChange={e => setLocation(e.target.value)} placeholder={t('apLocationPlaceholder')} className={inputClass} />
           </label>
-          <label className="block sm:col-span-2">
+          <label className="block">
             <span className="block mb-1 font-medium text-slate-600 dark:text-slate-400">{t('model')}</span>
             <input value={model} onChange={e => setModel(e.target.value)} placeholder="RUCKUS R650" className={inputClass} />
+          </label>
+          <label className="block">
+            <span className="block mb-1 font-medium text-slate-600 dark:text-slate-400">{t('assetNumber')}</span>
+            <input value={assetNumber} maxLength={60} onChange={e => setAssetNumber(e.target.value)} placeholder={t('assetNumberPlaceholder')} className={inputClass} />
           </label>
         </div>
 

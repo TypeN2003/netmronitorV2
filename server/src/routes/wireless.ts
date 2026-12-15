@@ -177,6 +177,7 @@ const apSchema = z.object({
   mac: z.string().trim().max(32).optional(),
   model: z.string().trim().max(160).optional(),
   location: z.string().trim().max(200).optional(),
+  assetNumber: z.string().trim().max(60).optional(),
   floorId: z.string().nullable().optional(),
   x: z.number().min(0).max(1).nullable().optional(),
   y: z.number().min(0).max(1).nullable().optional(),

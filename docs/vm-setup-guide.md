@@ -7,11 +7,11 @@
 
 ใช้คู่กับ:
 - [testing/lab-configs/README.md](testing/lab-configs/README.md) — config ของ Router/Switch/AP และแผน IP
-- `NetMonitor_Installation_Guide.docx` — คู่มือติดตั้งแบบทั่วไป (คำสั่งชุดเดียวกัน แต่ใช้ IP ตัวอย่าง 192.168.99.x)
+- [`thesis/manuals/NetMonitor_Installation_Guide.docx`](../thesis/manuals/NetMonitor_Installation_Guide.docx) — คู่มือติดตั้งแบบทั่วไป (คำสั่งชุดเดียวกัน แต่ใช้ IP ตัวอย่าง 192.168.99.x)
 
 > **สถานะเอกสาร:** เขียนจากโค้ดปัจจุบันและคู่มือติดตั้งเดิมที่ทดสอบแล้ว
 > ส่วนที่เพิ่มใหม่ในฉบับนี้ (การ์ดสองใบของ VM1, สิทธิ์ bind พอร์ต 514, ย้ายฐานข้อมูล, VM2 ทั้งหมด)
-> **ยังไม่ได้ทดลองบน VM จริง** ทำตามแล้วให้จดผลไว้ที่ `docs/testing/results/` ก่อนอ้างในเล่ม
+> **ยังไม่ได้ทดลองบน VM จริง** ทำตามแล้วให้จดผลไว้ที่ `thesis/test-results/` ก่อนอ้างในเล่ม
 
 ---
 
@@ -294,7 +294,7 @@ SNMP/ping เป็นฝ่าย VM1 ส่งออกไป ufw ปล่อ
 ไม่ต้องแก้ `CORS_ORIGIN` เพราะเว็บและ API มาจาก origin เดียวกัน
 
 **ก่อนเปิดให้คนนอกเห็น:**
-- เปลี่ยนรหัส Admin และลบบัญชีทดสอบ (`engineer@` / `viewer@` ที่รหัสอยู่ในเอกสาร)
+- เปลี่ยนรหัส Admin และระงับสิทธิ์บัญชีทดสอบ (`engineer@` / `viewer@` ที่รหัสอยู่ในเอกสาร) ที่หน้า Users
 - เปิด **Cloudflare Access** (Zero Trust → Access → Applications) ให้ยืนยันตัวตนก่อนเห็นหน้า Login
 - ถ่าย Snapshot ของ VM1 หลังทุกอย่างผ่าน เก็บไว้กู้ก่อนวันนำเสนอ
 
@@ -469,7 +469,7 @@ S8 ขึ้นได้ก็ต่อเมื่อ LLDP ผ่าน bridge 
 และจดไว้เป็นข้อจำกัดของแล็บ ไม่ใช่บักของระบบ
 
 บันทึกผลทุกข้อ: เวลาเริ่ม, สิ่งที่ทำ, ภาพหน้าจอ (หน้าอุปกรณ์ / Alerts / Event Log), ข้อความ Telegram ที่ได้
-เก็บที่ `docs/testing/results/` และ `docs/testing/evidence/`
+เก็บที่ `thesis/test-results/` และ `thesis/test-results/evidence/`
 
 ---
 

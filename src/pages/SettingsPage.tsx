@@ -669,13 +669,14 @@ export const SettingsPage: React.FC = () => {
                   onChange={e => setFormData({ ...formData, sessionTimeoutMinutes: parseInt(e.target.value) })}
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white focus:outline-none font-mono"
                 >
+                  <option value={5}>5 {t('minutes')}</option>
                   <option value={15}>15 {t('minutes')}</option>
                   <option value={30}>30 {t('minutes')}</option>
                   <option value={60}>60 {t('minutes')}</option>
                   <option value={480}>480 {t('minutes')}</option>
                 </select>
-                {/* Sessions end when the JWT expires, which is JWT_EXPIRES_IN in server/.env */}
-                <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 flex items-start gap-1">
+                {/* Idle timeout, enforced by IdleWatcher in the browser and services/session-activity.ts on the server */}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-start gap-1">
                   <Info className="w-3 h-3 shrink-0 mt-0.5" />
                   <span>{t('sessionTimeoutHint')}</span>
                 </p>

@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "bradlc.vscode-tailwindcss",
+    "prisma.prisma",
+    "mongodb.mongodb-vscode",
+    "mikestead.dotenv",
+    "yoavbls.pretty-ts-errors",
+    "anthropic.claude-code"
+  ]
+}
