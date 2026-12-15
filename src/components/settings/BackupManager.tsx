@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useNetworkData } from '../../context/NetworkDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { ConfigBackup } from '../../types';
+import { Pager } from '../layout/Pager';
+import { diffConfigLines, foldUnchanged } from '../../utils/config-diff';
 import {
   HardDrive,
   Clock,
@@ -24,6 +26,8 @@ import {
   Terminal,
   Layers,
 } from 'lucide-react';
+
+const BACKUP_PAGE_SIZE = 10;
 
 export const BackupManager: React.FC = () => {
   const { t } = useLanguage();
@@ -69,6 +73,10 @@ export const BackupManager: React.FC = () => {
   // Modal States
   const [inspectModalBackup, setInspectModalBackup] = useState<ConfigBackup | null>(null);
   const [diffModalBackup, setDiffModalBackup] = useState<ConfigBackup | null>(null);
+  const [diffShowAll, setDiffShowAll] = useState(false);
+  useEffect(() => {
+    setDiffShowAll(false);
+  }, [diffModalBackup]);
   const [restoreConfirmBackup, setRestoreConfirmBackup] = useState<ConfigBackup | null>(null);
   const [deleteConfirmBackup, setDeleteConfirmBackup] = useState<ConfigBackup | null>(null);
   // Deleting a backup is permanent, so the button stays locked until the word is typed
@@ -183,6 +191,18 @@ export const BackupManager: React.FC = () => {
 
     return matchesSearch && matchesDevice && matchesTrigger;
   });
+
+  // 10 per page:  < 1 2 ... 8 >
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(filteredBackups.length / BACKUP_PAGE_SIZE));
+  useEffect(() => {
+    setPage(1);
+  }, [search, filterDevice, filterTrigger]);
+  // Backups are added/deleted live; never sit on a page that no longer exists
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+  const pageBackups = filteredBackups.slice((page - 1) * BACKUP_PAGE_SIZE, page * BACKUP_PAGE_SIZE);
 
   return (
     <div className="space-y-6">
@@ -439,7 +459,7 @@ export const BackupManager: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredBackups.map(bk => (
+                pageBackups.map(bk => (
                   <tr
                     key={bk.id}
                     className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
@@ -582,6 +602,11 @@ export const BackupManager: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {filteredBackups.length > BACKUP_PAGE_SIZE && (
+          <div className="border-t border-slate-200 dark:border-slate-800 px-4 py-3">
+            <Pager page={page} pageSize={BACKUP_PAGE_SIZE} total={filteredBackups.length} onPageChange={setPage} />
+          </div>
+        )}
       </div>
 
       {/* MODAL 1: Inspect Config */}
@@ -688,30 +713,43 @@ export const BackupManager: React.FC = () => {
 
               {(() => {
                 const dev = devices.find(d => d.id === diffModalBackup.deviceId);
-                const runningLines = (dev?.config || '').split('\n');
-                const backupLines = diffModalBackup.configContent.split('\n');
-                const runningSet = new Set(runningLines.map(l => l.trim()));
-                const backupSet = new Set(backupLines.map(l => l.trim()));
+                const diff = diffConfigLines(diffModalBackup.configContent, dev?.config || '');
+                const rows = diffShowAll ? diff : foldUnchanged(diff);
 
-                const diff: { type: 'added' | 'removed' | 'same'; text: string }[] = [];
-
-                backupLines.forEach(l => {
-                  if (l.trim() && !runningSet.has(l.trim())) {
-                    diff.push({ type: 'added', text: l });
-                  } else {
-                    diff.push({ type: 'same', text: l });
-                  }
-                });
-
-                runningLines.forEach(l => {
-                  if (l.trim() && !backupSet.has(l.trim())) {
-                    diff.push({ type: 'removed', text: l });
-                  }
-                });
+                const addedCount = diff.filter(d => d.type === 'added').length;
+                const removedCount = diff.filter(d => d.type === 'removed').length;
+                const identical = addedCount === 0 && removedCount === 0;
 
                 return (
+                  <>
+                  <div
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold border ${
+                      identical
+                        ? 'bg-slate-100 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {identical
+                      ? t('diffIdentical')
+                      : t('diffSummary').replace('{added}', String(addedCount)).replace('{removed}', String(removedCount))}
+                  </div>
+                  {!identical && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setDiffShowAll(v => !v)}
+                        className="text-xs font-semibold text-cyan-700 dark:text-cyan-400 hover:underline"
+                      >
+                        {diffShowAll ? t('diffShowChanges') : t('diffShowAll')}
+                      </button>
+                    </div>
+                  )}
                   <div className="bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 font-mono text-xs overflow-y-auto max-h-[460px] space-y-0.5">
-                    {diff.map((item, idx) => (
+                    {rows.map((item, idx) => item.type === 'skip' ? (
+                      <div key={idx} className="px-2 py-1 my-1 text-center text-[11px] text-slate-400 dark:text-slate-500 border-y border-dashed border-slate-200 dark:border-slate-800 select-none">
+                        {t('diffHiddenSame').replace('{n}', String(item.count))}
+                      </div>
+                    ) : (
                       <div
                         key={idx}
                         className={`flex items-start px-2 py-0.5 rounded ${
@@ -729,6 +767,7 @@ export const BackupManager: React.FC = () => {
                       </div>
                     ))}
                   </div>
+                  </>
                 );
               })()}
             </div>
