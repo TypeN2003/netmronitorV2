@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
@@ -29,6 +30,24 @@ export const createApp = (): express.Express => {
 
   app.set('trust proxy', true);
   app.disable('x-powered-by');
+
+  /*
+   * gzip every compressible response. The main JS bundle is ~1.1 MB raw and ~300 KB
+   * gzipped, which matters behind Tailscale Funnel's limited relay bandwidth.
+   * Never SSE: gzip buffers output, so live events would sit in the buffer instead of
+   * reaching the browser. The stream also sends `no-transform`, which compression
+   * honours by itself; these checks keep that from depending on one header.
+   */
+  app.use(
+    compression({
+      filter: (req, res) => {
+        if (req.path === '/api/stream') return false;
+        if (req.headers.accept?.includes('text/event-stream')) return false;
+        if (String(res.getHeader('Content-Type') ?? '').includes('text/event-stream')) return false;
+        return compression.filter(req, res);
+      },
+    })
+  );
 
   /**
    * CORS, applied to the API only.
@@ -194,7 +213,13 @@ export const createApp = (): express.Express => {
       express.static(frontendDist, {
         index: false,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (/[\\/]assets[\\/]/.test(filePath)) {
+            // Vite puts a content hash in every /assets filename, so a new build gets
+            // new names and a year-long cache can never serve a stale file
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
         },
       })
     );
