@@ -395,10 +395,24 @@ authRouter.post(
     if (!user) throw new HttpError(404, 'No active password reset request found for this email', 'NO_REQUEST');
 
     const request = await prisma.passwordReset.findFirst({
-      where: { userId: user.id, usedAt: null },
+      // MongoDB: a fresh row has no usedAt field at all, and Prisma's `usedAt: null` only
+      // matches an explicit null, so without isSet:false no request was ever found
+      where: { userId: user.id, OR: [{ usedAt: null }, { usedAt: { isSet: false } }] },
       orderBy: { expiresAt: 'desc' },
     });
-    if (!request) throw new HttpError(404, 'No active password reset request found for this email', 'NO_REQUEST');
+    if (!request) {
+      // Most often the code already worked (a second click, or an earlier attempt that
+      // went through): say so, rather than claim no code was ever requested
+      const used = await prisma.passwordReset.findFirst({ where: { userId: user.id, usedAt: { not: null } } });
+      if (used) {
+        throw new HttpError(
+          400,
+          'This code has already been used. If the password was just changed, sign in with the new one; otherwise request a new code.',
+          'OTP_USED'
+        );
+      }
+      throw new HttpError(404, 'No active password reset request found for this email', 'NO_REQUEST');
+    }
 
     if (Date.now() > Number(request.expiresAt)) {
       await prisma.passwordReset.delete({ where: { id: request.id } });

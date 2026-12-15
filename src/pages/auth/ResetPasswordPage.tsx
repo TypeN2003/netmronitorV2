@@ -49,7 +49,14 @@ export const ResetPasswordPage: React.FC = () => {
           navigate('/login');
         }, 2000);
       } else {
-        setError(res.error || 'Failed to reset password');
+        // Known failures get a translated sentence; anything else shows the server's text
+        const known: Record<string, string> = {
+          NO_REQUEST: t('resetNoRequest'),
+          OTP_USED: t('resetOtpUsed'),
+          OTP_EXPIRED: t('resetOtpExpired'),
+          OTP_INVALID: t('resetOtpInvalid'),
+        };
+        setError((res.code && known[res.code]) || res.error || t('resetOtpInvalid'));
       }
     } finally {
       setIsSubmitting(false);
@@ -148,7 +155,7 @@ export const ResetPasswordPage: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isSuccess}
+              disabled={isSuccess || isSubmitting}
               className="w-full mt-2 py-2.5 px-4 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-xs tracking-wide shadow-md shadow-cyan-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <span>{t('submitNewPassword')}</span>
