@@ -547,6 +547,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // ---- Backup Manager ----
     restoreStaged: 'นำ Config ย้อนกลับในระบบแล้ว ต้องนำไปใช้ที่ตัวอุปกรณ์เองอีกครั้ง',
+    restoreDbOnlyNote: 'ย้อน Config ที่บันทึกในระบบ NetMonitor เท่านั้น ไม่ได้ส่งคำสั่งใด ๆ ไปที่อุปกรณ์ ต้องนำ Config ไปใส่ที่อุปกรณ์เอง (console/SSH)',
     restoreFailed: 'ย้อนกลับ Config ไม่สำเร็จ',
     backupDeleted: 'ลบไฟล์สำรองแล้ว',
     backupDeleteFailed: 'ลบไฟล์สำรองไม่สำเร็จ',
@@ -1394,6 +1395,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // ---- Backup Manager ----
     restoreStaged: 'The archived config is now the recorded config. Apply it on the device to take effect.',
+    restoreDbOnlyNote: 'This only rolls back the config recorded in NetMonitor. Nothing is sent to the device; apply it on the device yourself (console/SSH).',
     restoreFailed: 'Could not roll back the configuration',
     backupDeleted: 'Backup archive deleted',
     backupDeleteFailed: 'Could not delete the backup',
