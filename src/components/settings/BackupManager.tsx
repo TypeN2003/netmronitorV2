@@ -798,7 +798,7 @@ export const BackupManager: React.FC = () => {
                   {t('confirmRestore')}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  This will rewrite the running-config on the target hardware node.
+                  {t('restoreDbOnlyNote')}
                 </p>
               </div>
             </div>
