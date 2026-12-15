@@ -108,6 +108,9 @@ telemetryRouter.get(
 
     interface Bucket {
       startMs: number;
+      // Newest sample in the bucket: the point is labelled with this, not the bucket
+      // start, or the last point reads up to one bucket (30 min) behind the clock
+      lastMs: number;
       cpu: number[];
       ram: number[];
       temp: number[];
@@ -121,9 +124,10 @@ telemetryRouter.get(
       const takenAtMs = Number(sample.takenAtMs);
       const index = Math.min(points - 1, Math.floor((takenAtMs - since) / bucketMs));
       const startMs = since + index * bucketMs;
-      const fresh: Bucket = { startMs, cpu: [], ram: [], temp: [], pingMs: [], trafficByInstant: new Map() };
+      const fresh: Bucket = { startMs, lastMs: takenAtMs, cpu: [], ram: [], temp: [], pingMs: [], trafficByInstant: new Map() };
       const bucket = buckets.get(index) ?? fresh;
 
+      bucket.lastMs = Math.max(bucket.lastMs, takenAtMs);
       bucket.cpu.push(sample.cpu);
       bucket.ram.push(sample.ram);
       // 0 = that device has no readable sensor; averaging it in would drag the line down
@@ -148,14 +152,14 @@ telemetryRouter.get(
       const inbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.inbound, 0) / instants.length;
       const outbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.outbound, 0) / instants.length;
       return {
-        time: hourMinute(new Date(bucket.startMs)),
+        time: hourMinute(new Date(bucket.lastMs)),
         inbound: Math.round(inbound * 10) / 10,
         outbound: Math.round(outbound * 10) / 10,
       };
     });
 
     const resource = ordered.map(bucket => ({
-      time: hourMinute(new Date(bucket.startMs)),
+      time: hourMinute(new Date(bucket.lastMs)),
       cpu: Math.round(mean(bucket.cpu)),
       ram: Math.round(mean(bucket.ram)),
       temp: bucket.temp.length > 0 ? Math.round(mean(bucket.temp)) : null,
