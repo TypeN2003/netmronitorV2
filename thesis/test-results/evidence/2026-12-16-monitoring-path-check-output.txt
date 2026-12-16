@@ -1,0 +1,21 @@
+PASS  admin login (test DB)
+PASS  two devices and one AP created
+PASS  baseline: both devices reachable  -> ["online","online"]
+PASS  1. one "Monitoring Path Lost" alert  -> ["Monitoring Path Lost"]
+PASS  1. no per-device "Device Unreachable"
+PASS  1. no "Access Point Down"
+PASS  1. device status still stored truthfully as offline  -> ["offline","icmp_timeout"]
+PASS  1. the single alert is Critical and has Thai text
+PASS  2. second lost cycle: still one alert, nothing new
+PASS  3. "Monitoring Path Lost" resolved when a device answers again
+PASS  3. resolved alert kept in history
+PASS  3. the device still down gets its own Unreachable alert  -> ["MP-Switch-B"]
+PASS  3. the AP still down gets its own AP Down alert
+PASS  3. device that came back is online
+PASS  4. everything back: per-device alerts resolved
+PASS  4. one device down while the other answers: immediate Unreachable, no Monitoring Path Lost
+PASS  event log: %NETMON-2-MONITORING_LOST written
+PASS  event log: %NETMON-5-MONITORING_RESTORED written
+PASS  event log: poller no longer writes the device tag %LINK-3-UPDOWN
+
+19 passed, 0 failed
