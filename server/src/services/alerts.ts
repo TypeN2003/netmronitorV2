@@ -21,6 +21,8 @@ export const ALERT_CATEGORY = {
   // Every device failed ping + SNMP in the same cycle: NetMonitor's own link or the switch
   // it sits behind is down. One alert replaces one per device (see executeCycle).
   monitoringLost: 'Monitoring Path Lost',
+  // No public check target (1.1.1.1, 8.8.8.8 ...) answered ping: see services/internet-check.ts
+  internetDown: 'Internet Down',
 } as const;
 
 /** Thai copy for the categories the collector raises, used by alertText(alert, lang). */
@@ -33,6 +35,7 @@ const CATEGORY_TH: Record<string, string> = {
   [ALERT_CATEGORY.traffic]: 'ปริมาณทราฟฟิกสูงเกินเกณฑ์',
   [ALERT_CATEGORY.apDown]: 'จุดกระจายสัญญาณไร้สายไม่ตอบ (Down)',
   [ALERT_CATEGORY.monitoringLost]: 'NetMonitor ติดต่ออุปกรณ์ไม่ได้ทั้งหมด',
+  [ALERT_CATEGORY.internetDown]: 'อินเทอร์เน็ตใช้งานไม่ได้',
 };
 
 export interface RaiseAlertInput {

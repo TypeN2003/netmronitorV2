@@ -428,6 +428,21 @@ export const SettingsPage: React.FC = () => {
                   <span>{t('noEffectYet')}</span>
                 </p>
               </div>
+
+              {/* Internet Down alert targets (ทก. 2.3.4.1, 2.3.11) */}
+              <div className="sm:col-span-3">
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">
+                  {t('internetCheckTargets')}
+                </label>
+                <input
+                  type="text"
+                  value={formData.internetTargets ?? ''}
+                  placeholder="1.1.1.1, 8.8.8.8"
+                  onChange={e => setFormData({ ...formData, internetTargets: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">{t('internetCheckTargetsHint')}</p>
+              </div>
             </div>
 
           </div>

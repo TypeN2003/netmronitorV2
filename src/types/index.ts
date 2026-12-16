@@ -413,6 +413,8 @@ export interface SystemSettings {
   telegramMinSeverity?: 'info' | 'warning' | 'critical';
   telegramCooldownMinutes?: number;
   sessionTimeoutMinutes?: number;
+  /** Comma separated IPv4 list pinged for the Internet node; '' = check off. Admin / Engineer only. */
+  internetTargets?: string;
   backupPolicy?: BackupPolicy;
 }
 

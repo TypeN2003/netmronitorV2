@@ -11,6 +11,9 @@ import { events } from '../services/events.js';
 import { nowTimestamp } from '../utils/time.js';
 import { sendTestMessage } from '../services/telegram.js';
 import { HttpError } from '../middleware/auth.js';
+import { internetTargetsOf } from '../services/internet-check.js';
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 export const settingsRouter = Router();
 
@@ -64,6 +67,15 @@ settingsRouter.patch(
       telegramCooldownMinutes: z.number().int().min(0).max(1440).optional(),
       sessionTimeoutMinutes: z.number().int().min(1).max(1440).optional(),
       lastGlobalBackup: z.string().max(40).optional(),
+      // Comma / space separated IPv4 list for the Internet check; empty = off (ทก. 2.3.11)
+      internetTargets: z
+        .string()
+        .max(200)
+        .transform(v => internetTargetsOf(v))
+        .refine(list => list.length <= 5, 'At most 5 Internet check targets')
+        .refine(list => list.every(ip => IPV4.test(ip)), 'Internet check targets must be IPv4 addresses')
+        .transform(list => list.join(','))
+        .optional(),
     });
     const input = schema.parse(req.body);
 
@@ -84,6 +96,18 @@ settingsRouter.patch(
         ip: '',
         tag: '%NETMON-5-INTERVAL_CHANGED',
         message: `${authorOf(req.user!)} changed the SNMP polling interval from ${before.snmpInterval}s to ${input.snmpInterval}s`,
+      });
+    }
+
+    if (input.internetTargets !== undefined && input.internetTargets !== internetTargetsOf(before.internetTargets).join(',')) {
+      await writeLog({
+        severity: 'Notice',
+        host: 'NetMonitor-Core',
+        ip: '',
+        tag: '%NETMON-5-INTERNET_TARGETS_CHANGED',
+        message: input.internetTargets
+          ? `${authorOf(req.user!)} set the Internet check targets to ${input.internetTargets}`
+          : `${authorOf(req.user!)} switched the Internet check off`,
       });
     }
 

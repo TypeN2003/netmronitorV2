@@ -483,6 +483,9 @@ model Settings {
   // cannot turn into a flood of messages
   telegramCooldownMinutes Int    @default(5)
   sessionTimeoutMinutes Int     @default(30)
+  // Public IPs pinged each cycle for the Internet node / Internet Down alert (ทก. 2.3.4.1, 2.3.11).
+  // Optional so the existing row needs no backfill: null = 1.1.1.1,8.8.8.8, "" = check off.
+  internetTargets       String?
   lastGlobalBackup      String?
 }
 
