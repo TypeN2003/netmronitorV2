@@ -799,7 +799,9 @@ const applyResult = async (
       const created = await raiseAlert({
         deviceName: device.name,
         deviceIp: device.ip,
-        severity: result.temp >= settings.tempThreshold + 10 ? 'critical' : 'warning',
+        // 20 °C of headroom before Critical (user choice 2026-12-17): at a 70 °C limit, 70-89 °C
+        // is Warning and 90 °C or more is Critical
+        severity: result.temp >= settings.tempThreshold + 20 ? 'critical' : 'warning',
         category: ALERT_CATEGORY.temperature,
         message: `Temperature ${result.temp}°C exceeded the ${settings.tempThreshold}°C threshold.`,
         messageTh: `อุณหภูมิ ${result.temp}°C เกินเกณฑ์ ${settings.tempThreshold}°C`,
