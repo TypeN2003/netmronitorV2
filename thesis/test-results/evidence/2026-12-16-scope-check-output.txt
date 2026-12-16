@@ -1,0 +1,32 @@
+PASS  admin login
+PASS  bad password rejected
+PASS  threshold defaults  -> {"cpu":85,"temp":70,"port":80}
+PASS  save thresholds
+PASS  create core
+PASS  create dist
+PASS  both devices reachable  -> {"core":"warning","dist":"warning"}
+PASS  core temperature read  -> 78
+PASS  temperature alert raised  -> ["Lab-Dist-SW-01|High Traffic|TenGigabitEthernet1/1/1","Lab-Dist-SW-01|High Resource Exhaustion|","Lab-Core-SW-01|High Traffic|TenGigabitEthernet1/1/1","Lab-Core-SW-01|High Resource Exhaustion|","Lab-Core-SW-01|High Temperature|"]
+PASS  port traffic alert raised
+PASS  link has LLDP port names  -> {"id":"link-cda7c4a613","source":"node-d49a6d987c","target":"node-e7da06fab7","speed":"10 Gbps SFP+","linkType":"fiber_10g","status":"degraded","sourcePort":"TenGigabitEthernet1/1/1","targetPort":"TenGigabitEthernet1/1/1","discovered":true}
+PASS  uplink Te1/1/1 neighbour from LLDP  -> {"n":"Lab-Dist-SW-01","p":"TenGigabitEthernet1/1/1","cd":"Lab-Dist-SW-01"}
+PASS  assign VLAN over SNMP SET  -> 20
+PASS  unknown VLAN rejected
+PASS  switch reports the new VLAN after re-poll  -> 20
+PASS  mark port monitored
+PASS  built-in templates seeded  -> 4
+PASS  create template
+PASS  delete template
+PASS  create floor with plan
+PASS  read plan image back
+PASS  AP created and probed up  -> online
+PASS  AP is ping-only (no SNMP fields)
+PASS  unreachable AP offline, no alert on first probe
+PASS  AP Down alert only for the AP that was up  -> ["AP-Lobby"]
+PASS  AP Down resolved on recovery
+PASS  event log has %AUTH-4-LOGIN_FAILED
+PASS  event log has %NETMON-5-PORT_VLAN
+PASS  event log has %NETMON-5-LINK_DISCOVERED
+PASS  event log has %NETMON-4-AP_DOWN
+PASS  event log has %ENVMON-4-TEMP_HIGH
+PASS  bootstrap carries floors + templates
