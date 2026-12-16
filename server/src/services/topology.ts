@@ -40,6 +40,16 @@ const NODE_WIDTH = 176;
 const NODE_GAP = 220;
 /** Lines are centred on the default canvas width (1350px), which fits PER_LINE cards */
 const CENTER_X = 675;
+/**
+ * Tier 0 = the Internet node (services/internet-check.ts), a thin band above ISP/Router.
+ * It exists only while that node does, so the map without the Internet check is unchanged.
+ */
+export const INTERNET_TIER = 0;
+export const INTERNET_BAND_HEIGHT = 120;
+/** x that centres one node card on the canvas */
+export const CENTERED_NODE_X = CENTER_X - NODE_WIDTH / 2;
+/** y of the node card in the Internet band (always the first band) */
+export const INTERNET_NODE_Y = BANDS_TOP + NODE_OFFSET;
 
 export interface TierBand {
   tier: number;
@@ -50,12 +60,17 @@ export interface TierBand {
 /** Where each layer's band starts and how many lines it has, from how many nodes it holds. */
 export const tierBands = (countByTier: Record<number, number>): TierBand[] => {
   let top = BANDS_TOP;
-  return [1, 2, 3, 4, 5].map(tier => {
+  const bands: TierBand[] = [];
+  if ((countByTier[INTERNET_TIER] ?? 0) > 0) {
+    bands.push({ tier: INTERNET_TIER, top, lines: 1 });
+    top += INTERNET_BAND_HEIGHT;
+  }
+  for (const tier of [1, 2, 3, 4, 5]) {
     const lines = Math.max(TIER_DEFAULT_LINES[tier], Math.ceil((countByTier[tier] ?? 0) / PER_LINE));
-    const band = { tier, top, lines };
+    bands.push({ tier, top, lines });
     top += lines * LINE_HEIGHT;
-    return band;
-  });
+  }
+  return bands;
 };
 
 /** y of the node cards on one line of a band */
@@ -80,7 +95,7 @@ export const firstLineY = async (tier: number): Promise<number> => {
  * lines of PER_LINE and each line centred. Tiers are done top-down, so a lower band
  * follows the one above it.
  */
-export const layoutTiers = async (tiers: number[] = [1, 2, 3, 4, 5]): Promise<void> => {
+export const layoutTiers = async (tiers: number[] = [INTERNET_TIER, 1, 2, 3, 4, 5]): Promise<void> => {
   const [nodes, links] = await Promise.all([prisma.topologyNode.findMany(), prisma.topologyLink.findMany()]);
   const bands = tierBands(countTiers(nodes));
   const position = new Map(nodes.map(n => [n.id, { x: n.x, tier: n.tier }]));

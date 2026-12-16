@@ -3,7 +3,7 @@ import { nowTimestamp, parseTimestamp } from '../utils/time.js';
 import { ping } from '../utils/ping.js';
 import { writeLog } from './logs.js';
 import { ALERT_CATEGORY, autoResolveAlerts, raiseAlert } from './alerts.js';
-import { firstLineY } from './topology.js';
+import { CENTERED_NODE_X, INTERNET_BAND_HEIGHT, INTERNET_NODE_Y, INTERNET_TIER } from './topology.js';
 
 /**
  * Internet reachability (ทก. 2.3.4.1 WAN/ISP layer, 2.3.11 alert conditions).
@@ -45,7 +45,15 @@ const durationText = (since: string): string => {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
 
-/** Create, update or remove the Internet node so the map matches the settings. */
+/** Every other node moves by dy px: the Internet band appeared above them, or went away. */
+const shiftOtherNodes = (dy: number) =>
+  prisma.topologyNode.updateMany({ where: { id: { not: INTERNET_NODE_ID } }, data: { y: { increment: dy } } });
+
+/**
+ * Create, update or remove the Internet node so the map matches the settings.
+ * It sits alone in tier 0, a thin band above ISP/Router. The band exists only with the
+ * node, so adding or removing it moves the rest of the map by the band's height.
+ */
 const syncInternetNode = async (targets: string[], status: 'online' | 'offline' | null): Promise<void> => {
   const existing = await prisma.topologyNode.findUnique({ where: { id: INTERNET_NODE_ID } });
 
@@ -56,26 +64,27 @@ const syncInternetNode = async (targets: string[], status: 'online' | 'offline' 
           where: { OR: [{ source: INTERNET_NODE_ID }, { target: INTERNET_NODE_ID }] },
         }),
         prisma.topologyNode.delete({ where: { id: INTERNET_NODE_ID } }),
+        ...(existing.tier === INTERNET_TIER ? [shiftOtherNodes(-INTERNET_BAND_HEIGHT)] : []),
       ]);
     }
     return;
   }
 
   const ip = targets.join(', ');
-  if (!existing) {
-    // Left of the ISP layer's first line; the operator can drag it or press auto-layout
-    await prisma.topologyNode.create({
-      data: {
-        id: INTERNET_NODE_ID,
-        label: INTERNET_HOST,
-        ip,
-        tier: 1,
-        type: 'wan',
-        status: status ?? 'online',
-        x: 40,
-        y: await firstLineY(1),
-      },
-    });
+  if (!existing || existing.tier !== INTERNET_TIER) {
+    // New, or still in the ISP row where the first version put it: centre it in its own band
+    const place = { tier: INTERNET_TIER, x: CENTERED_NODE_X, y: INTERNET_NODE_Y };
+    await prisma.$transaction([
+      shiftOtherNodes(INTERNET_BAND_HEIGHT),
+      existing
+        ? prisma.topologyNode.update({
+            where: { id: INTERNET_NODE_ID },
+            data: { ...place, ip, ...(status ? { status } : {}) },
+          })
+        : prisma.topologyNode.create({
+            data: { id: INTERNET_NODE_ID, label: INTERNET_HOST, ip, type: 'wan', status: status ?? 'online', ...place },
+          }),
+    ]);
     return;
   }
 
