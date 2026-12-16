@@ -14,6 +14,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import type { NetworkDevice, SystemSettings } from '../../types';
 import { StatusReasonTag, snmpUnreadThisCycle } from './StatusReasonTag';
+import { describeDeviceError } from '../../utils/device-error';
 
 interface DeviceDetailPanelProps {
   device: NetworkDevice;
@@ -127,7 +128,7 @@ export const DeviceDetailPanel: React.FC<DeviceDetailPanelProps> = ({
           {device.lastError && canOperate && (
             <div className="mx-5 mt-4 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-800 dark:text-amber-300 flex gap-2">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span className="break-words">{device.lastError}</span>
+              <span className="break-words">{describeDeviceError(device.lastError, t)}</span>
             </div>
           )}
 
