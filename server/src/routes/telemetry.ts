@@ -3,7 +3,7 @@ import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
 import { HttpError, bearerToken, requireAuth, requireOperator, type AuthedRequest } from '../middleware/auth.js';
 import { isSessionIdle } from '../services/session-activity.js';
-import { hourMinute, nowTimestamp } from '../utils/time.js';
+import { dayMonth, hourMinute, nowTimestamp } from '../utils/time.js';
 import { getLastCycleSummary, runPollCycle, summaryForRole } from '../services/poller.js';
 import { getSettings } from '../services/settings.js';
 import { events } from '../services/events.js';
@@ -72,8 +72,12 @@ telemetryRouter.get(
 telemetryRouter.get(
   '/history',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const hours = Math.min(168, Math.max(1, Number(req.query.hours) || 6));
-    const points = Math.min(48, Math.max(2, Number(req.query.points) || 6));
+    // Up to 30 days (Statistics' longest range); how far back data exists is set by
+    // TELEMETRY_RETENTION_HOURS
+    const hours = Math.min(720, Math.max(1, Number(req.query.hours) || 6));
+    // Longer than a week: one point per calendar day, so each point is "that day"
+    const daily = hours > 168;
+    const points = daily ? Math.ceil(hours / 24) : Math.min(48, Math.max(2, Number(req.query.points) || 6));
     const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
     // The network-wide graph is Dashboard material every role sees (ทก. 2.3.2.3); one
     // device's CPU / RAM history is deep detail, Admin / Engineer only (ทก. 2.3.6.2.3)
@@ -83,10 +87,27 @@ telemetryRouter.get(
       throw new HttpError(403, 'Per-device history requires one of these roles: Admin, Engineer', 'FORBIDDEN_ROLE');
     }
 
-    const windowMs = hours * 3600 * 1000;
     const until = Date.now();
-    const since = until - windowMs;
-    const bucketMs = windowMs / points;
+    let since: number;
+    let bucketMs: number;
+    if (daily) {
+      // Start at local midnight, points - 1 days ago: the last bucket is today so far
+      const start = new Date(until);
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - (points - 1));
+      since = start.getTime();
+      bucketMs = 24 * 3600 * 1000;
+    } else {
+      since = until - hours * 3600 * 1000;
+      bucketMs = (until - since) / points;
+    }
+    // Same-day ranges show the time; multi-day ranges need the date too
+    const label = (bucket: { startMs: number; endMs: number }): string =>
+      daily
+        ? dayMonth(new Date(bucket.startMs))
+        : hours > 24
+          ? `${dayMonth(new Date(bucket.endMs))} ${hourMinute(new Date(bucket.endMs))}`
+          : hourMinute(new Date(bucket.endMs));
 
     const samples = await prisma.telemetrySample.findMany({
       where: {
@@ -108,9 +129,10 @@ telemetryRouter.get(
 
     interface Bucket {
       startMs: number;
-      // Newest sample in the bucket: the point is labelled with this, not the bucket
-      // start, or the last point reads up to one bucket (30 min) behind the clock
-      lastMs: number;
+      // The point is labelled with the end of its bucket, not the start (the last point
+      // would read up to one bucket behind the clock) and not its newest sample (labels
+      // then drift with the poll timing: 22:53, 23:22, 23:53...). The last bucket ends now.
+      endMs: number;
       cpu: number[];
       ram: number[];
       temp: number[];
@@ -124,10 +146,10 @@ telemetryRouter.get(
       const takenAtMs = Number(sample.takenAtMs);
       const index = Math.min(points - 1, Math.floor((takenAtMs - since) / bucketMs));
       const startMs = since + index * bucketMs;
-      const fresh: Bucket = { startMs, lastMs: takenAtMs, cpu: [], ram: [], temp: [], pingMs: [], trafficByInstant: new Map() };
+      const endMs = index === points - 1 ? until : startMs + bucketMs;
+      const fresh: Bucket = { startMs, endMs, cpu: [], ram: [], temp: [], pingMs: [], trafficByInstant: new Map() };
       const bucket = buckets.get(index) ?? fresh;
 
-      bucket.lastMs = Math.max(bucket.lastMs, takenAtMs);
       bucket.cpu.push(sample.cpu);
       bucket.ram.push(sample.ram);
       // 0 = that device has no readable sensor; averaging it in would drag the line down
@@ -152,14 +174,14 @@ telemetryRouter.get(
       const inbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.inbound, 0) / instants.length;
       const outbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.outbound, 0) / instants.length;
       return {
-        time: hourMinute(new Date(bucket.lastMs)),
+        time: label(bucket),
         inbound: Math.round(inbound * 10) / 10,
         outbound: Math.round(outbound * 10) / 10,
       };
     });
 
     const resource = ordered.map(bucket => ({
-      time: hourMinute(new Date(bucket.lastMs)),
+      time: label(bucket),
       cpu: Math.round(mean(bucket.cpu)),
       ram: Math.round(mean(bucket.ram)),
       temp: bucket.temp.length > 0 ? Math.round(mean(bucket.temp)) : null,

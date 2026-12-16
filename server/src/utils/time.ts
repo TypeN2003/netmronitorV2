@@ -16,6 +16,9 @@ export const nowTimestamp = (date: Date = new Date()): string =>
 /** `14:05` — the x-axis label used by the Dashboard and Statistics charts. */
 export const hourMinute = (date: Date): string => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
+/** `17/12` — the date part of chart labels for ranges longer than a day. */
+export const dayMonth = (date: Date): string => `${pad(date.getDate())}/${pad(date.getMonth() + 1)}`;
+
 /** SNMP sysUpTime is in hundredths of a second. Render it the way the device CLI does. */
 export const formatUptimeFromTimeticks = (timeticks: number): string => {
   if (!Number.isFinite(timeticks) || timeticks < 0) return '-';

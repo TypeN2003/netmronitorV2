@@ -15,6 +15,7 @@ import {
   Legend,
   Cell,
 } from 'recharts';
+import { evenTimeTicks, mbpsAxisTick } from '../utils/chart-axis';
 import { api } from '../services/api';
 import type { ResourcePoint, TopPortRow, TrafficPoint } from '../types';
 
@@ -49,9 +50,11 @@ export const StatisticsPage: React.FC = () => {
 
   const load = useCallback(async () => {
     try {
-      // One point per hour over the window, capped by what retention keeps
+      // 24 h: one point per hour · 7 d: every 6 hours · 30 d: one per day (the server
+      // buckets by calendar day). How far back data exists is TELEMETRY_RETENTION_HOURS.
+      const points = hours <= 24 ? 24 : hours <= 168 ? 28 : 30;
       const [history, ports] = await Promise.all([
-        api.telemetry.history({ hours, points: Math.min(24, hours) }),
+        api.telemetry.history({ hours, points }),
         api.telemetry.topPorts(10),
       ]);
       setTraffic(history.traffic);
@@ -104,9 +107,9 @@ export const StatisticsPage: React.FC = () => {
         {/* Window selector — bounded by the collector's retention period */}
         <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-200 dark:border-slate-700">
           {[
-            { value: 6, label: t('last6h') },
             { value: 24, label: t('last24h') },
             { value: 168, label: t('last7d') },
+            { value: 720, label: t('last30d') },
           ].map(option => (
             <button
               key={option.value}
@@ -169,7 +172,7 @@ export const StatisticsPage: React.FC = () => {
               emptyState
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={traffic} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <AreaChart data={traffic} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="statIn" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
@@ -181,8 +184,8 @@ export const StatisticsPage: React.FC = () => {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
-                  <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} unit="M" />
+                  <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} ticks={evenTimeTicks(traffic)} interval={0} />
+                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} width={44} tickFormatter={mbpsAxisTick} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
                   <Area
@@ -226,10 +229,10 @@ export const StatisticsPage: React.FC = () => {
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={vlanTraffic} margin={{ top: 5, right: 10, left: -24, bottom: 0 }}>
+                <BarChart data={vlanTraffic} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} vertical={false} />
                   <XAxis dataKey="name" stroke="#64748b" fontSize={10} tickLine={false} interval={0} angle={-30} textAnchor="end" height={46} />
-                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} unit="M" />
+                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} width={44} tickFormatter={mbpsAxisTick} />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
                     formatter={value => [`${value} Mbps`, t('traffic')]}

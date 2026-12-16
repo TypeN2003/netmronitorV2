@@ -30,6 +30,7 @@ import {
   Bar,
   Legend,
 } from 'recharts';
+import { evenTimeTicks, mbpsAxisTick } from '../utils/chart-axis';
 import { api } from '../services/api';
 import type { TrafficPoint } from '../types';
 
@@ -269,7 +270,7 @@ export const DashboardPage: React.FC = () => {
             )}
             {hasHistory && (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trafficData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={trafficData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorIn" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
@@ -281,8 +282,8 @@ export const DashboardPage: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
-                <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} />
-                <YAxis stroke="#64748b" fontSize={11} tickLine={false} unit="M" />
+                <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} ticks={evenTimeTicks(trafficData)} interval={0} />
+                <YAxis stroke="#64748b" fontSize={11} tickLine={false} width={44} tickFormatter={mbpsAxisTick} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: '#0f172a',
@@ -429,10 +430,10 @@ export const DashboardPage: React.FC = () => {
 
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={vlanChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <BarChart data={vlanChartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
                 <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
-                <YAxis stroke="#64748b" fontSize={11} tickLine={false} unit="M" />
+                <YAxis stroke="#64748b" fontSize={11} tickLine={false} width={44} tickFormatter={mbpsAxisTick} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: '#0f172a',

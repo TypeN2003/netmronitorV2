@@ -74,7 +74,7 @@ export const env = {
   cpuThreshold: num(process.env.CPU_ALERT_THRESHOLD, 85),
   ramThreshold: num(process.env.RAM_ALERT_THRESHOLD, 90),
 
-  telemetryRetentionHours: num(process.env.TELEMETRY_RETENTION_HOURS, 168),
+  telemetryRetentionHours: num(process.env.TELEMETRY_RETENTION_HOURS, 720),
   syslogMaxRows: num(process.env.SYSLOG_MAX_ROWS, 5000),
 
   // Syslog receiver (ทก. 2.3.7.4). 514 needs root on Linux; set SYSLOG_PORT=5514 there
