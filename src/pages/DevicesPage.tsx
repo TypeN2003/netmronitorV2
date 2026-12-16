@@ -22,6 +22,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { NetworkDevice, SnmpProbeResult } from '../types';
+import { describeDeviceError } from '../utils/device-error';
 import { api } from '../services/api';
 import {
   EMPTY_SNMP_FORM,
@@ -530,7 +531,7 @@ export const DevicesPage: React.FC = () => {
                     {/* Status */}
                     <td
                       className="py-3 px-4 text-center"
-                      title={device.status === 'offline' && device.lastError ? device.lastError : undefined}
+                      title={device.status === 'offline' && device.lastError ? describeDeviceError(device.lastError, t) : undefined}
                     >
                       {getStatusBadge(device)}
                       <StatusReasonTag device={device} className="mt-1 block w-fit mx-auto" />
@@ -677,7 +678,7 @@ export const DevicesPage: React.FC = () => {
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
                     <span className="leading-relaxed">
                       <span className="font-semibold block">{t('lastPollError')}</span>
-                      {editingLocation.device.lastError}
+                      {describeDeviceError(editingLocation.device.lastError, t)}
                     </span>
                   </div>
                 )}
