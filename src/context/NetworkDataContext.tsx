@@ -852,10 +852,18 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setTopologyNodes(prev => prev.map(n => (n.id === id ? { ...n, x, y } : n)));
   };
 
+  const reloadTopology = async (): Promise<void> => {
+    const topology = await api.topology.get();
+    setTopologyNodes(topology.nodes);
+    setTopologyLinks(topology.links);
+  };
+
   const addTopologyNode = async (node: Omit<TopologyNode, 'id'>): Promise<ActionResult> => {
     try {
       const created = await api.topology.addNode(node);
       setTopologyNodes(prev => [...prev, created]);
+      // The first node in layer 1 (ISP / Internet) opens that band and moves the rest down
+      if (created.tier === 0) await reloadTopology();
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };
@@ -864,9 +872,12 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const deleteTopologyNode = async (id: string): Promise<ActionResult> => {
     try {
+      const removed = topologyNodes.find(n => n.id === id);
       await api.topology.removeNode(id);
       setTopologyNodes(prev => prev.filter(n => n.id !== id));
       setTopologyLinks(prev => prev.filter(l => l.source !== id && l.target !== id));
+      // Removing the last layer-1 node closes that band and moves the rest up
+      if (removed?.tier === 0) await reloadTopology();
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };

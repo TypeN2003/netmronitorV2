@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../prisma.js';
 import { asyncHandler } from '../middleware/error.js';
 import {
+  authorOf,
   HttpError,
   requireAuth,
   requirePermission,
@@ -10,7 +11,10 @@ import {
 } from '../middleware/auth.js';
 import { uid } from '../utils/id.js';
 import { serializeTopologyLink, serializeTopologyNode } from '../services/serialize.js';
-import { LINK_SPEED_LABEL, LINK_TYPES, layoutTiers } from '../services/topology.js';
+import { LINK_SPEED_LABEL, LINK_TYPES, layoutTiers, withInternetBandShift } from '../services/topology.js';
+import { INTERNET_NODE_ID, switchInternetCheckOff } from '../services/internet-check.js';
+import { events } from '../services/events.js';
+import { nowTimestamp } from '../utils/time.js';
 
 export const topologyRouter = Router();
 
@@ -52,7 +56,8 @@ topologyRouter.post(
     const schema = z.object({
       label: z.string().trim().min(1).max(120),
       ip: z.string().trim().max(60).optional(),
-      tier: z.number().int().min(1).max(5),
+      // 0 = ISP / Internet (shown as layer 1), 5 = Access
+      tier: z.number().int().min(0).max(5),
       type: z.enum(NODE_TYPES),
       status: z.enum(['online', 'warning', 'offline']).optional(),
       x: z.number(),
@@ -68,20 +73,23 @@ topologyRouter.post(
       if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
     }
 
-    const node = await prisma.topologyNode.create({
-      data: {
-        id: uid('node'),
-        label: input.label,
-        ip: input.ip ?? '',
-        tier: input.tier,
-        type: input.type,
-        status: input.status ?? 'online',
-        x: input.x,
-        y: input.y,
-        groupCount: input.groupCount,
-        model: input.model,
-        deviceId: input.deviceId,
-      },
+    let node!: Awaited<ReturnType<typeof prisma.topologyNode.create>>;
+    await withInternetBandShift(async () => {
+      node = await prisma.topologyNode.create({
+        data: {
+          id: uid('node'),
+          label: input.label,
+          ip: input.ip ?? '',
+          tier: input.tier,
+          type: input.type,
+          status: input.status ?? 'online',
+          x: input.x,
+          y: input.y,
+          groupCount: input.groupCount,
+          model: input.model,
+          deviceId: input.deviceId,
+        },
+      });
     });
     res.status(201).json(serializeTopologyNode(node));
   })
@@ -162,9 +170,20 @@ topologyRouter.delete(
     const node = await prisma.topologyNode.findUnique({ where: { id: req.params.id } });
     if (!node) throw new HttpError(404, 'Topology node not found', 'NOT_FOUND');
 
+    // The poller owns the Internet node: removing it means "stop the Internet check",
+    // otherwise the next cycle would draw it again
+    if (node.id === INTERNET_NODE_ID) {
+      await switchInternetCheckOff(authorOf((req as AuthedRequest).user!));
+      events.publish({ type: 'settings', at: nowTimestamp() });
+      res.json({ success: true });
+      return;
+    }
+
     // Dangling links would draw lines to nothing
-    await prisma.topologyLink.deleteMany({ where: { OR: [{ source: node.id }, { target: node.id }] } });
-    await prisma.topologyNode.delete({ where: { id: node.id } });
+    await withInternetBandShift(async () => {
+      await prisma.topologyLink.deleteMany({ where: { OR: [{ source: node.id }, { target: node.id }] } });
+      await prisma.topologyNode.delete({ where: { id: node.id } });
+    });
     res.json({ success: true });
   })
 );

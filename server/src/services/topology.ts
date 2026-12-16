@@ -77,6 +77,21 @@ export const tierBands = (countByTier: Record<number, number>): TierBand[] => {
 /** y of the node cards on one line of a band */
 export const lineY = (band: TierBand, line: number): number => band.top + NODE_OFFSET + line * LINE_HEIGHT;
 
+/**
+ * Run a change that may add or remove tier-0 nodes. The ISP / Internet band exists only
+ * while tier 0 has a node, so when it appears every other node moves down by its height,
+ * and up again when it goes, keeping each node inside its own layer band.
+ */
+export const withInternetBandShift = async (change: () => Promise<void>): Promise<void> => {
+  const before = await prisma.topologyNode.count({ where: { tier: INTERNET_TIER } });
+  await change();
+  const after = await prisma.topologyNode.count({ where: { tier: INTERNET_TIER } });
+  const dy = before === 0 && after > 0 ? INTERNET_BAND_HEIGHT : before > 0 && after === 0 ? -INTERNET_BAND_HEIGHT : 0;
+  if (dy !== 0) {
+    await prisma.topologyNode.updateMany({ where: { tier: { not: INTERNET_TIER } }, data: { y: { increment: dy } } });
+  }
+};
+
 const countTiers = (nodes: Array<{ tier: number }>): Record<number, number> => {
   const counts: Record<number, number> = {};
   for (const n of nodes) counts[n.tier] = (counts[n.tier] ?? 0) + 1;
