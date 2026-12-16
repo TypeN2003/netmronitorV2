@@ -652,13 +652,21 @@ export const TopologyPage: React.FC = () => {
               const a = nodeCenter(sourceNode);
               const b = nodeCenter(targetNode);
               const baseWidth = link.linkType === 'fiber_40g' ? 3 : 2;
-              // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48"
-              const along = (from: { x: number; y: number }, to: { x: number; y: number }, f: number) => ({
-                x: from.x + (to.x - from.x) * f,
-                y: from.y + (to.y - from.y) * f,
-              });
-              const sourceLabel = along(a, b, 0.24);
-              const targetLabel = along(a, b, 0.76);
+              // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48".
+              // Measured from where the cable leaves the node box (160 x 70, see nodeCenter), not
+              // as a fraction of the cable, so a short vertical cable doesn't push them onto the box.
+              const portLabelAt = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+                const dx = to.x - from.x;
+                const dy = to.y - from.y;
+                const length = Math.hypot(dx, dy) || 1;
+                const ux = dx / length;
+                const uy = dy / length;
+                const exit = Math.min(ux ? 80 / Math.abs(ux) : Infinity, uy ? 35 / Math.abs(uy) : Infinity);
+                const distance = Math.min(exit + 18, length * 0.45);
+                return { x: from.x + ux * distance, y: from.y + uy * distance };
+              };
+              const sourceLabel = portLabelAt(a, b);
+              const targetLabel = portLabelAt(b, a);
 
               return (
                 <g key={link.id}>
@@ -702,6 +710,7 @@ export const TopologyPage: React.FC = () => {
                   {link.sourcePort && (
                     <text
                       x={sourceLabel.x + 6}
+                      dominantBaseline="middle"
                       y={sourceLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
@@ -714,6 +723,7 @@ export const TopologyPage: React.FC = () => {
                   {link.targetPort && (
                     <text
                       x={targetLabel.x + 6}
+                      dominantBaseline="middle"
                       y={targetLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
