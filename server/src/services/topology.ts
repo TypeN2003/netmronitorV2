@@ -22,7 +22,8 @@ export const linkTypeForSpeed = (speedMbps: number): LinkType => {
 // ---------------------------------------------------------------- layered layout (ทก. 2.3.4.1)
 
 /*
- * One band per layer: ISP/Router -> Firewall -> Core -> Distribution -> Access.
+ * One band per layer, shown as 1-6: ISP / Internet (tier 0, below) -> Router -> Firewall -> Core
+ * -> Distribution -> Access.
  * A band holds one or more lines of up to PER_LINE devices. Distribution and Access are
  * where most devices end up, so they start taller (2 and 3 lines); any band grows by
  * a line when it fills up, and the bands below it move down.
@@ -41,7 +42,7 @@ const NODE_GAP = 220;
 /** Lines are centred on the default canvas width (1350px), which fits PER_LINE cards */
 const CENTER_X = 675;
 /**
- * Tier 0 = the Internet node (services/internet-check.ts), a thin band above ISP/Router.
+ * Tier 0 = the Internet node (services/internet-check.ts), shown as layer "1. ISP / Internet" above Router.
  * It exists only while that node does, so the map without the Internet check is unchanged.
  */
 export const INTERNET_TIER = 0;

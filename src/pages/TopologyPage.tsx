@@ -53,7 +53,7 @@ const shortIfName = (name: string): string =>
  */
 const TIER_LABEL_KEY: Record<number, string> = {
   0: 'layerInternet',
-  1: 'layerIsp',
+  1: 'layerRouter',
   2: 'layerFirewall',
   3: 'layerCore',
   4: 'layerDistribution',
@@ -85,7 +85,7 @@ const tierBands = (nodes: TopologyNode[]) => {
 
 /**
  * Layer of each node type, top to bottom (ทก. 2.3.4.1):
- * ISP/Router -> Firewall -> Core -> Distribution -> Access.
+ * ISP / Internet -> Router -> Firewall -> Core -> Distribution -> Access.
  */
 const TIER_BY_TYPE: Record<TopologyNode['type'], 1 | 2 | 3 | 4 | 5> = {
   wan: 1,
@@ -633,7 +633,7 @@ export const TopologyPage: React.FC = () => {
           className="absolute top-0 left-0"
           onMouseDown={() => setSelectedLinkId(null)}
         >
-          {/* Layer bands: ISP/Router -> Firewall -> Core -> Distribution -> Access (ทก. 2.3.4.1) */}
+          {/* Layer bands: ISP / Internet -> Router -> Firewall -> Core -> Distribution -> Access (ทก. 2.3.4.1) */}
           {tierBands(topologyNodes).map((row, i) => (
             <div
               key={row.tier}
@@ -643,7 +643,8 @@ export const TopologyPage: React.FC = () => {
               }`}
             >
               <span className="absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-600">
-                {row.tier > 0 ? `${row.tier}. ` : ''}{t(row.labelKey)}
+                {/* Shown 1-6: the ISP / Internet band is layer 1, so stored tier + 1 (ทก. 2.3.4.1 order) */}
+                {row.tier + 1}. {t(row.labelKey)}
               </span>
             </div>
           ))}
