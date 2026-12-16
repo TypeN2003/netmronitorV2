@@ -12,3 +12,7 @@ dist/
 # Lab configs with real credentials, and local archives (never commit)
 docs/testing/lab-configs/.private/
 docs/testing/lab-configs/*.zip
+
+# Local notes and editor settings (not part of the project)
+handoff.md
+.vscode/settings.json
