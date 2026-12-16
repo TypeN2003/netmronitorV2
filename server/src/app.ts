@@ -24,12 +24,14 @@ import { ensureBuiltinTemplates } from './services/config-templates.js';
 import { nowTimestamp } from './utils/time.js';
 import { serializeDeviceForRole, serializePort, serializeAlert, serializeSyslog, serializeVlan, serializeBackup, serializeSettingsForRole, serializeTopologyLink, serializeTopologyNode, serializeAccessPointForRole, serializeClient, serializeFloor, serializeConfigTemplate, serializeVlanRule } from './services/serialize.js';
 import { getSettings } from './services/settings.js';
+import { securityHeaders } from './middleware/security.js';
 
 export const createApp = (): express.Express => {
   const app = express();
 
   app.set('trust proxy', true);
   app.disable('x-powered-by');
+  app.use(securityHeaders);
 
   /*
    * gzip every compressible response. The main JS bundle is ~1.1 MB raw and ~300 KB
@@ -228,6 +230,12 @@ export const createApp = (): express.Express => {
     // on /devices or deep-linking to /topology works.
     app.get(/^(?!\/api\/).*/, (req, res, next) => {
       if (req.method !== 'GET') return next();
+      // A missing file (a stale hashed chunk after a deploy, a source map) must be a real
+      // 404; answering with the HTML shell makes the browser fail on the wrong MIME type
+      if (req.path.startsWith('/assets/') || /\.[a-z0-9]{1,8}$/i.test(req.path)) {
+        res.status(404).type('text/plain').send('Not found');
+        return;
+      }
       res.sendFile('index.html', { root: frontendDist }, error => {
         if (error) next();
       });

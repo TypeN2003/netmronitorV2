@@ -47,9 +47,21 @@ export const errorHandler = (
     return;
   }
 
-  const message = error instanceof Error ? error.message : 'Unexpected server error';
+  // express.json() failures carry an HTTP status and a `type`; they are the client's fault
+  const parseError = error as { type?: string; status?: number } | null;
+  if (parseError?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Request body is not valid JSON', code: 'BAD_JSON' });
+    return;
+  }
+  if (parseError?.type === 'entity.too.large') {
+    res.status(413).json({ error: 'Request body is too large', code: 'PAYLOAD_TOO_LARGE' });
+    return;
+  }
+
+  // Detail stays in the server log: internal messages (driver, SNMP, file paths) must not
+  // reach whoever called the API
   console.error('[error]', error);
-  res.status(500).json({ error: message, code: 'INTERNAL' });
+  res.status(500).json({ error: 'Internal server error', code: 'INTERNAL' });
 };
 
 /** Wraps an async handler so a rejected promise reaches the error handler. */

@@ -1,4 +1,5 @@
 import { mailerConfigured, sendMail } from '../services/mailer.js';
+import { forgotByIp, loginByAccount, loginByIp, resetCodeByEmail, resetCodeByIp } from '../middleware/rate-limit.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -54,6 +55,11 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const { identifier, password } = loginSchema.parse(req.body);
     const needle = identifier.trim().toLowerCase();
+    const ipKey = req.ip ?? 'unknown';
+    const accountKey = needle.slice(0, 120);
+    // Blocked keys are refused before bcrypt runs, so a flood is also cheap for the server
+    loginByIp.check(ipKey, res);
+    loginByAccount.check(accountKey, res);
 
     // No case-insensitive unique lookup across two fields in the schema, so compare in JS
     const candidates = await prisma.user.findMany({
@@ -68,6 +74,8 @@ authRouter.post(
     // used to enumerate which emails exist.
     const invalid = new HttpError(401, 'Invalid email/username or password', 'BAD_CREDENTIALS');
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+      loginByIp.fail(ipKey);
+      loginByAccount.fail(accountKey);
       // Event log only (ทก. 2.3.11.2.2); the response stays the same for both cases
       await writeLog({
         facility: 'AUTH',
@@ -82,6 +90,7 @@ authRouter.post(
     if (user.status !== 'Active') {
       throw new HttpError(403, 'This account has been suspended by an administrator', 'SUSPENDED');
     }
+    loginByAccount.reset(accountKey);
 
     const lastLogin = nowTimestamp();
     const updated = await prisma.user.update({ where: { id: user.id }, data: { lastLogin } });
@@ -335,6 +344,9 @@ authRouter.post(
   '/forgot-password',
   asyncHandler(async (req, res) => {
     const { email } = z.object({ email: z.string().trim().email('Enter a valid email address') }).parse(req.body);
+    // Each request can send a mail, so every call counts, not only failures
+    forgotByIp.check(req.ip ?? 'unknown', res);
+    forgotByIp.fail(req.ip ?? 'unknown');
     // Checked before the lookup, so this answer says nothing about the account
     if (!mailerConfigured()) {
       throw new HttpError(503, 'Password reset mail is not set up. Ask an Admin to reset your password.', 'MAIL_NOT_CONFIGURED');
@@ -390,8 +402,12 @@ authRouter.post(
       newPassword: strongPassword,
     });
     const { email, otp, newPassword } = schema.parse(req.body);
+    const ipKey = req.ip ?? 'unknown';
+    const emailKey = email.toLowerCase();
+    resetCodeByIp.check(ipKey, res);
+    resetCodeByEmail.check(emailKey, res);
 
-    const user = await prisma.user.findFirst({ where: { email: email.toLowerCase() } });
+    const user = await prisma.user.findFirst({ where: { email: emailKey } });
     if (!user) throw new HttpError(404, 'No active password reset request found for this email', 'NO_REQUEST');
 
     const request = await prisma.passwordReset.findFirst({
@@ -420,6 +436,8 @@ authRouter.post(
     }
 
     if (request.otpHash !== sha256(otp.trim().toUpperCase())) {
+      resetCodeByIp.fail(ipKey);
+      resetCodeByEmail.fail(emailKey);
       throw new HttpError(400, 'Invalid or expired OTP code', 'OTP_INVALID');
     }
 
