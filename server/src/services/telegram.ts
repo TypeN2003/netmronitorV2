@@ -121,7 +121,7 @@ export const notifyAlert = async (alert: NotificationPayload): Promise<void> => 
     if (!meetsMinimumSeverity(alert.severity, settings.telegramMinSeverity)) return;
 
     const key = cooldownKey('telegram', 'alert', alert.deviceName, alert.category);
-    if (withinCooldown(key, settings.telegramCooldownMinutes)) return;
+    if (!alert.escalated && withinCooldown(key, settings.telegramCooldownMinutes)) return;
     markSent(key);
 
     const html =

@@ -4,6 +4,7 @@ import { nowTimestamp } from '../utils/time.js';
 import { events } from './events.js';
 import { writeLog } from './logs.js';
 import { notifyAlert, notifyRecovery } from './telegram.js';
+import { SEVERITY_TH } from './notify-policy.js';
 
 /** The three levels the Alerts page renders. Syslog severities are a separate scale. */
 export type AlertSeverity = 'critical' | 'warning' | 'info';
@@ -45,8 +46,55 @@ export interface RaiseAlertInput {
   messageTh?: string;
 }
 
+const SEVERITY_ORDER: Record<AlertSeverity, number> = { info: 0, warning: 1, critical: 2 };
+
+/**
+ * An open alert got worse (e.g. temperature from the threshold to threshold + 20,
+ * CPU from 85 % to 95 %). Same row, new level and message; Telegram is told straight
+ * away, past the per-category cooldown, because a level change is new information.
+ */
+const escalateAlert = async (id: string, input: RaiseAlertInput): Promise<string> => {
+  const timestamp = nowTimestamp();
+  const alert = await prisma.alert.update({
+    where: { id },
+    data: {
+      severity: input.severity,
+      message: input.message,
+      messageTh: input.messageTh,
+      // An acknowledged Warning that became Critical needs someone to look again
+      status: 'active',
+      acknowledgedBy: null,
+      acknowledgedAt: null,
+    },
+  });
+
+  events.publish({
+    type: 'alert',
+    at: timestamp,
+    alertId: alert.id,
+    severity: alert.severity,
+    deviceName: alert.deviceName,
+    message: alert.message,
+  });
+
+  void notifyAlert({
+    deviceName: alert.subject ? `${alert.deviceName} ${alert.subject}` : alert.deviceName,
+    deviceIp: alert.deviceIp,
+    severity: alert.severity as AlertSeverity,
+    category: alert.category,
+    categoryTh: alert.categoryTh ?? undefined,
+    message: `Escalated to ${alert.severity}: ${alert.message}`,
+    messageTh: `ระดับเพิ่มขึ้นเป็น${SEVERITY_TH[alert.severity as AlertSeverity]}: ${alert.messageTh ?? alert.message}`,
+    timestamp,
+    escalated: true,
+  });
+
+  return alert.id;
+};
+
 /**
  * Raise an alert unless the same device already has an open one in the same category.
+ * If the open one is less severe than this, it is escalated instead (see escalateAlert).
  *
  * Without the de-duplication a device sitting at 90% CPU would open a new alert on
  * every poll cycle, which is what the frontend logic already guards against.
@@ -59,9 +107,15 @@ export const raiseAlert = async (input: RaiseAlertInput): Promise<string | null>
       subject: input.subject ?? null,
       status: { not: 'resolved' },
     },
-    select: { id: true },
+    select: { id: true, severity: true },
   });
-  if (existing) return null;
+  if (existing) {
+    // Same problem, but worse: a Warning at 72 °C that reaches 90 °C (threshold + 20)
+    // must not stay a quiet Warning. Raise the open alert to the new level, put it back
+    // to active if someone had acknowledged it, and notify right away.
+    if (SEVERITY_ORDER[input.severity] <= SEVERITY_ORDER[existing.severity as AlertSeverity]) return null;
+    return escalateAlert(existing.id, input);
+  }
 
   const timestamp = nowTimestamp();
   const alert = await prisma.alert.create({

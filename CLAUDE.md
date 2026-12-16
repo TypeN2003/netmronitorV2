@@ -282,6 +282,9 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   ทก. ฉบับแก้ไขเขียนแค่ Warning/Critical แต่ผู้ใช้เลือกเก็บ Info ไว้ (ใช้กับ Recovery / แจ้งเข้าสู่ระบบ)
 - **เกณฑ์แจ้งเตือนอยู่ในตาราง Settings** (`cpuThreshold` `ramThreshold` `tempThreshold` `portUtilThreshold` `vlanTrafficThresholdMbps`)
   แก้ได้ในหน้าตั้งค่า poller อ่านทุกรอบ ค่าใน `.env` (`CPU_ALERT_THRESHOLD`/`RAM_ALERT_THRESHOLD`) ใช้แค่ตอนสร้างแถว Settings ครั้งแรก
+- **อุณหภูมิ: เกณฑ์ = Warning, เกณฑ์ +20°C = Critical** (ผู้ใช้เลือก 2026-12-17 เดิม +10°C) เช่น ตั้ง 70 → 70–89 Warning, ≥ 90 Critical
+- **Alert ที่เปิดอยู่แล้วแย่ลง = ยกระดับ** (ผู้ใช้สั่ง 2026-12-17, `escalateAlert()` ใน `services/alerts.ts`): Warning → Critical ใช้แถวเดิม เปลี่ยนระดับ/ข้อความ,
+  กลับเป็น active ถ้าเคยรับทราบ และส่ง Telegram ทันทีโดยข้ามคูลดาวน์ ใช้กับทุกหมวดที่มีสองระดับ (อุณหภูมิ, CPU/RAM, ทราฟฟิกพอร์ต)
 - **Alert ระดับพอร์ต/VLAN ใช้ฟิลด์ `subject`** (เช่นชื่อพอร์ต) กันซ้ำด้วย deviceName+category+subject ทำให้สองพอร์ตหลุด = สอง Alert
 - **Port Down/Recovery แจ้งเฉพาะ "พอร์ตเชื่อมต่อ":** มีเพื่อนบ้าน LLDP/CDP, อยู่ปลายเส้น Topology หรือติ๊ก `monitored` ในหน้าพอร์ต
   พอร์ตเครื่องผู้ใช้ไม่แจ้ง (ไม่งั้นปิดคอมตอนเย็น = Alert วิกฤตทุกวัน) แต่ทุกการเปลี่ยนสถานะยังลง Event Log

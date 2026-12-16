@@ -62,6 +62,8 @@ export interface NotificationPayload {
   message: string;
   messageTh?: string;
   timestamp: string;
+  /** An open alert got more severe: sent even inside the cooldown window */
+  escalated?: boolean;
 }
 
 export const SEVERITY_TH: Record<AlertSeverity, string> = {
