@@ -143,7 +143,7 @@ export const DashboardPage: React.FC = () => {
             {t('navDashboard')}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Cisco DNA Center & PRTG Enterprise NOC Telemetry Suite · Welcome, {currentUser?.name} ({currentUser?.role})
+            {t('dashboardSubtitle')}, {currentUser?.name} ({currentUser?.role})
           </p>
         </div>
 
@@ -300,7 +300,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* System Health & PRTG Scoreboard */}
+        {/* System health scoreboard */}
         <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">

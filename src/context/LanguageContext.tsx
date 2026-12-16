@@ -32,6 +32,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Navigation Menu
     navDashboard: 'แดชบอร์ดภาพรวม',
+    dashboardSubtitle: 'ภาพรวมสถานะอุปกรณ์เครือข่ายและ AP จากข้อมูล SNMP และ ICMP ที่เก็บจริง · ยินดีต้อนรับ',
     navDevices: 'คลังอุปกรณ์เครือข่าย',
     navPorts: 'เมทริกซ์สถานะพอร์ตสวิตช์',
     navVlans: 'ปริมาณการใช้งานของ VLAN',
@@ -884,6 +885,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Navigation Menu
     navDashboard: 'Dashboard Overview',
+    dashboardSubtitle: 'Network device and AP status from live SNMP and ICMP data · Welcome',
     navDevices: 'Hardware Inventory',
     navPorts: 'Switch Port Matrix',
     navVlans: 'VLAN Traffic Analytics',
