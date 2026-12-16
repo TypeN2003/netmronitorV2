@@ -8,6 +8,7 @@ import { nowTimestamp } from '../utils/time.js';
 import { serializeBackup } from '../services/serialize.js';
 import { writeLog } from '../services/logs.js';
 import { SshPullError, pullRunningConfig } from '../services/ssh-config.js';
+import { sshPullSupported } from '../utils/ssh-support.js';
 
 export const backupsRouter = Router();
 
@@ -125,6 +126,13 @@ backupsRouter.post(
 
     const device = await prisma.device.findUnique({ where: { id: input.deviceId } });
     if (!device) throw new HttpError(404, 'Device not found', 'NOT_FOUND');
+    if (!sshPullSupported(device)) {
+      throw new HttpError(
+        400,
+        `${device.name} is not a Cisco IOS device (${device.type}, ${device.vendor}); the SSH pull only reads "show running-config"`,
+        'SSH_UNSUPPORTED'
+      );
+    }
     if (!device.sshUsername || !device.sshPassword) {
       throw new HttpError(
         400,

@@ -100,7 +100,7 @@ export const pullRunningConfig = (target: SshTarget): Promise<SshPullResult> =>
     };
 
     const overall = setTimeout(
-      () => finish(new SshPullError(`No complete running-config within ${Math.round(timeoutMs / 1000)} s`, 'SSH_TIMEOUT')),
+      () => finish(new SshPullError(`No complete running-config within ${Math.round(timeoutMs / 1000)} s`, 'SSH_NO_CONFIG')),
       timeoutMs
     );
 
