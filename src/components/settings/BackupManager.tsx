@@ -74,8 +74,12 @@ export const BackupManager: React.FC = () => {
   const [inspectModalBackup, setInspectModalBackup] = useState<ConfigBackup | null>(null);
   const [diffModalBackup, setDiffModalBackup] = useState<ConfigBackup | null>(null);
   const [diffShowAll, setDiffShowAll] = useState(false);
+  // What the backup is compared with: the device's current config, or another backup
+  // of the same device (ทก. 2.3.8)
+  const [diffAgainstId, setDiffAgainstId] = useState<'current' | string>('current');
   useEffect(() => {
     setDiffShowAll(false);
+    setDiffAgainstId('current');
   }, [diffModalBackup]);
   const [restoreConfirmBackup, setRestoreConfirmBackup] = useState<ConfigBackup | null>(null);
   const [deleteConfirmBackup, setDeleteConfirmBackup] = useState<ConfigBackup | null>(null);
@@ -683,14 +687,24 @@ export const BackupManager: React.FC = () => {
       )}
 
       {/* MODAL 2: Compare Diff with Running Config */}
-      {diffModalBackup && (
+      {diffModalBackup && (() => {
+        const otherBackups = backups
+          .filter(b => b.deviceId === diffModalBackup.deviceId && b.id !== diffModalBackup.id)
+          .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+        const againstBackup = otherBackups.find(b => b.id === diffAgainstId) ?? null;
+        const backupLabel = (b: ConfigBackup) => `${b.versionTag} · ${b.timestamp}`;
+        const pairVars = (text: string) =>
+          text.replace('{a}', diffModalBackup.versionTag).replace('{b}', againstBackup?.versionTag ?? '');
+        return (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-4xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
             <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Split className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
                 <span className="font-bold text-sm">
-                  {t('diffTitle').replace('{version}', diffModalBackup.versionTag)}
+                  {againstBackup
+                    ? pairVars(t('diffTitlePair'))
+                    : t('diffTitle').replace('{version}', diffModalBackup.versionTag)}
                 </span>
               </div>
               <button
@@ -702,18 +716,41 @@ export const BackupManager: React.FC = () => {
             </div>
 
             <div className="p-4 overflow-y-auto flex-1 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pb-2 border-b border-slate-200 dark:border-slate-800">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
                   {t('diffTargetDevice')}: {diffModalBackup.deviceName} ({diffModalBackup.deviceIp})
                 </span>
-                <span className="text-slate-500 dark:text-slate-400">
-                  {t('diffLegend')}
-                </span>
+                <label className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    [{diffModalBackup.versionTag}] {t('diffAgainst')}
+                  </span>
+                  <select
+                    value={againstBackup ? againstBackup.id : 'current'}
+                    onChange={e => {
+                      setDiffAgainstId(e.target.value);
+                      setDiffShowAll(false);
+                    }}
+                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 max-w-65"
+                  >
+                    <option value="current">{t('diffAgainstCurrent')}</option>
+                    {otherBackups.map(b => (
+                      <option key={b.id} value={b.id}>
+                        {backupLabel(b)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {againstBackup ? pairVars(t('diffLegendPair')) : t('diffLegend')}
+              </p>
 
               {(() => {
                 const dev = devices.find(d => d.id === diffModalBackup.deviceId);
-                const diff = diffConfigLines(diffModalBackup.configContent, dev?.config || '');
+                const diff = diffConfigLines(
+                  diffModalBackup.configContent,
+                  againstBackup ? againstBackup.configContent : dev?.config || ''
+                );
                 const rows = diffShowAll ? diff : foldUnchanged(diff);
 
                 const addedCount = diff.filter(d => d.type === 'added').length;
@@ -730,8 +767,12 @@ export const BackupManager: React.FC = () => {
                     }`}
                   >
                     {identical
-                      ? t('diffIdentical')
-                      : t('diffSummary').replace('{added}', String(addedCount)).replace('{removed}', String(removedCount))}
+                      ? againstBackup
+                        ? pairVars(t('diffIdenticalPair'))
+                        : t('diffIdentical')
+                      : (againstBackup ? pairVars(t('diffSummaryPair')) : t('diffSummary'))
+                          .replace('{added}', String(addedCount))
+                          .replace('{removed}', String(removedCount))}
                   </div>
                   {!identical && (
                     <div className="flex justify-end">
@@ -783,7 +824,8 @@ export const BackupManager: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL 3: Confirm Restore */}
       {restoreConfirmBackup && (
