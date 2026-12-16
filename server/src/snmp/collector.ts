@@ -313,20 +313,56 @@ const readRam = async (session: SnmpSession, vendor: Vendor, missing: string[]):
   }
 
   // HOST-RESOURCES-MIB: find the storage row typed as physical RAM
-  const [types, sizes, useds] = await Promise.all([
+  const [types, descrs, units, sizes, useds] = await Promise.all([
     session.tryWalk(HOST_RESOURCES.hrStorageType),
+    session.tryWalk(HOST_RESOURCES.hrStorageDescr),
+    session.tryWalk(HOST_RESOURCES.hrStorageAllocationUnits),
     session.tryWalk(HOST_RESOURCES.hrStorageSize),
     session.tryWalk(HOST_RESOURCES.hrStorageUsed),
   ]);
-  for (const [index, type] of types) {
-    if (asString(type).replace(/^\./, '') !== HOST_RESOURCES.typeRam) continue;
-    const size = asInt(sizes.get(index));
-    const used = asInt(useds.get(index));
-    if (size > 0) return clampPercent((used / size) * 100);
-  }
+  const rows: HrStorageRow[] = [...types].map(([index, type]) => ({
+    type: asString(type).replace(/^\./, ''),
+    descr: asString(descrs.get(index)),
+    units: asInt(units.get(index)),
+    size: asInt(sizes.get(index)),
+    used: asInt(useds.get(index)),
+  }));
+  const percent = ramPercentFromHrStorage(rows);
+  if (percent !== null) return percent;
 
   missing.push('ram');
   return 0;
+};
+
+export interface HrStorageRow {
+  type: string;
+  descr: string;
+  units: number;
+  size: number;
+  used: number;
+}
+
+/**
+ * RAM % from hrStorageTable. net-snmp on Linux counts page cache and buffers as "used"
+ * in the Physical memory row, so a server whose free RAM is all file cache (MongoDB)
+ * would read 80-90 %. When the agent also publishes the "Memory buffers" and
+ * "Cached memory" rows (net-snmp does), subtract them so the figure matches `free`.
+ * Agents without those rows keep the plain used/size ratio.
+ */
+export const ramPercentFromHrStorage = (rows: HrStorageRow[]): number | null => {
+  const bytes = (row: HrStorageRow, field: 'size' | 'used'): number =>
+    row[field] * (row.units > 0 ? row.units : 1);
+  const ram = rows.find(row => row.type === HOST_RESOURCES.typeRam && row.size > 0);
+  if (!ram) return null;
+
+  const total = bytes(ram, 'size');
+  let used = bytes(ram, 'used');
+  for (const row of rows) {
+    if (row === ram || row.type === HOST_RESOURCES.typeRam) continue;
+    const name = row.descr.trim().toLowerCase();
+    if (name === 'memory buffers' || name === 'cached memory') used -= bytes(row, 'used');
+  }
+  return clampPercent((Math.max(0, used) / total) * 100);
 };
 
 const readTemperature = async (session: SnmpSession, vendor: Vendor, missing: string[]): Promise<number> => {
