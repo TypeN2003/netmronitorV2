@@ -299,7 +299,8 @@ export interface TopologyNode {
   id: string;
   label: string;
   ip: string;
-  tier: 1 | 2 | 3 | 4 | 5;
+  /** 0 = the Internet node the poller keeps; 1-5 = ISP/Router .. Access */
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
   type: 'wan' | 'router' | 'firewall' | 'core_switch' | 'dist_switch' | 'edge_ap' | 'host_group' | 'server';
   status: 'online' | 'warning' | 'offline';
   x: number;

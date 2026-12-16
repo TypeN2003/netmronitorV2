@@ -52,6 +52,7 @@ const shortIfName = (name: string): string =>
  * nodes using the same numbers.
  */
 const TIER_LABEL_KEY: Record<number, string> = {
+  0: 'layerInternet',
   1: 'layerIsp',
   2: 'layerFirewall',
   3: 'layerCore',
@@ -62,24 +63,31 @@ const TIER_DEFAULT_LINES: Record<number, number> = { 1: 1, 2: 1, 3: 1, 4: 2, 5: 
 const LINE_HEIGHT = 150;
 const PER_LINE = 6;
 const BANDS_TOP = 10;
+// Tier 0: the Internet node the poller keeps (server/src/services/internet-check.ts), only while it exists
+const INTERNET_BAND_HEIGHT = 120;
 
 const tierBands = (nodes: TopologyNode[]) => {
   const counts: Record<number, number> = {};
   for (const n of nodes) counts[n.tier] = (counts[n.tier] ?? 0) + 1;
   let top = BANDS_TOP;
-  return [1, 2, 3, 4, 5].map(tier => {
+  const bands: Array<{ tier: number; top: number; height: number; labelKey: string }> = [];
+  if ((counts[0] ?? 0) > 0) {
+    bands.push({ tier: 0, top, height: INTERNET_BAND_HEIGHT, labelKey: TIER_LABEL_KEY[0] });
+    top += INTERNET_BAND_HEIGHT;
+  }
+  for (const tier of [1, 2, 3, 4, 5]) {
     const lines = Math.max(TIER_DEFAULT_LINES[tier], Math.ceil((counts[tier] ?? 0) / PER_LINE));
-    const band = { tier, top, height: lines * LINE_HEIGHT, labelKey: TIER_LABEL_KEY[tier] };
-    top += band.height;
-    return band;
-  });
+    bands.push({ tier, top, height: lines * LINE_HEIGHT, labelKey: TIER_LABEL_KEY[tier] });
+    top += lines * LINE_HEIGHT;
+  }
+  return bands;
 };
 
 /**
  * Layer of each node type, top to bottom (ทก. 2.3.4.1):
  * ISP/Router -> Firewall -> Core -> Distribution -> Access.
  */
-const TIER_BY_TYPE: Record<TopologyNode['type'], TopologyNode['tier']> = {
+const TIER_BY_TYPE: Record<TopologyNode['type'], 1 | 2 | 3 | 4 | 5> = {
   wan: 1,
   router: 1,
   firewall: 2,
@@ -635,7 +643,7 @@ export const TopologyPage: React.FC = () => {
               }`}
             >
               <span className="absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-600">
-                {row.tier}. {t(row.labelKey)}
+                {row.tier > 0 ? `${row.tier}. ` : ''}{t(row.labelKey)}
               </span>
             </div>
           ))}
