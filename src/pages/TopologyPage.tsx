@@ -87,8 +87,9 @@ const tierBands = (nodes: TopologyNode[]) => {
  * Layer of each node type, top to bottom (ทก. 2.3.4.1):
  * ISP / Internet -> Router -> Firewall -> Core -> Distribution -> Access.
  */
-const TIER_BY_TYPE: Record<TopologyNode['type'], 1 | 2 | 3 | 4 | 5> = {
-  wan: 1,
+const TIER_BY_TYPE: Record<TopologyNode['type'], TopologyNode['tier']> = {
+  // "WAN / Internet" = layer 1 ISP / Internet; routers sit in layer 2
+  wan: 0,
   router: 1,
   firewall: 2,
   core_switch: 3,
@@ -168,7 +169,7 @@ export const TopologyPage: React.FC = () => {
   const [newNode, setNewNode] = useState({
     label: '',
     ip: '',
-    tier: 4 as 1 | 2 | 3 | 4 | 5,
+    tier: 4 as TopologyNode['tier'],
     type: 'dist_switch' as TopologyNode['type'],
     status: 'online' as 'online' | 'warning' | 'offline',
     x: 500,
@@ -942,7 +943,8 @@ export const TopologyPage: React.FC = () => {
                       e.stopPropagation();
                       const ok = await confirmDelete({
                         title: t('deleteNodeTitle'),
-                        message: t('deleteNodeBody'),
+                        // The poller keeps the Internet node: deleting it switches the check off
+                        message: node.id === 'node-internet' ? t('deleteInternetNodeBody') : t('deleteNodeBody'),
                         details: [
                           { label: t('delLabelName'), value: node.label },
                           { label: 'IP', value: node.ip || '—' },

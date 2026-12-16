@@ -3,7 +3,7 @@ import { nowTimestamp, parseTimestamp } from '../utils/time.js';
 import { ping } from '../utils/ping.js';
 import { writeLog } from './logs.js';
 import { ALERT_CATEGORY, autoResolveAlerts, raiseAlert } from './alerts.js';
-import { CENTERED_NODE_X, INTERNET_BAND_HEIGHT, INTERNET_NODE_Y, INTERNET_TIER } from './topology.js';
+import { CENTERED_NODE_X, INTERNET_NODE_Y, INTERNET_TIER, withInternetBandShift } from './topology.js';
 
 /**
  * Internet reachability (ทก. 2.3.4.1 WAN/ISP layer, 2.3.11 alert conditions).
@@ -45,46 +45,41 @@ const durationText = (since: string): string => {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
 
-/** Every other node moves by dy px: the Internet band appeared above them, or went away. */
-const shiftOtherNodes = (dy: number) =>
-  prisma.topologyNode.updateMany({ where: { id: { not: INTERNET_NODE_ID } }, data: { y: { increment: dy } } });
+/** Remove the Internet node and its links (the band goes with it, see withInternetBandShift). */
+const removeInternetNode = () =>
+  withInternetBandShift(async () => {
+    await prisma.$transaction([
+      prisma.topologyLink.deleteMany({ where: { OR: [{ source: INTERNET_NODE_ID }, { target: INTERNET_NODE_ID }] } }),
+      prisma.topologyNode.deleteMany({ where: { id: INTERNET_NODE_ID } }),
+    ]);
+  });
 
 /**
  * Create, update or remove the Internet node so the map matches the settings.
- * It sits alone in tier 0, the "1. ISP / Internet" band above Router. The band exists only with the
- * node, so adding or removing it moves the rest of the map by the band's height.
+ * It sits in tier 0, the "1. ISP / Internet" band above Router. The band exists only
+ * while tier 0 has a node, so adding or removing it moves the rest of the map.
  */
 const syncInternetNode = async (targets: string[], status: 'online' | 'offline' | null): Promise<void> => {
   const existing = await prisma.topologyNode.findUnique({ where: { id: INTERNET_NODE_ID } });
 
   if (targets.length === 0) {
-    if (existing) {
-      await prisma.$transaction([
-        prisma.topologyLink.deleteMany({
-          where: { OR: [{ source: INTERNET_NODE_ID }, { target: INTERNET_NODE_ID }] },
-        }),
-        prisma.topologyNode.delete({ where: { id: INTERNET_NODE_ID } }),
-        ...(existing.tier === INTERNET_TIER ? [shiftOtherNodes(-INTERNET_BAND_HEIGHT)] : []),
-      ]);
-    }
+    if (existing) await removeInternetNode();
     return;
   }
 
   const ip = targets.join(', ');
   if (!existing || existing.tier !== INTERNET_TIER) {
-    // New, or still in the ISP row where the first version put it: centre it in its own band
+    // New, or still in the Router row where the first version put it: centre it in its own band
     const place = { tier: INTERNET_TIER, x: CENTERED_NODE_X, y: INTERNET_NODE_Y };
-    await prisma.$transaction([
-      shiftOtherNodes(INTERNET_BAND_HEIGHT),
-      existing
-        ? prisma.topologyNode.update({
-            where: { id: INTERNET_NODE_ID },
-            data: { ...place, ip, ...(status ? { status } : {}) },
-          })
-        : prisma.topologyNode.create({
-            data: { id: INTERNET_NODE_ID, label: INTERNET_HOST, ip, type: 'wan', status: status ?? 'online', ...place },
-          }),
-    ]);
+    await withInternetBandShift(async () => {
+      if (existing) {
+        await prisma.topologyNode.update({ where: { id: INTERNET_NODE_ID }, data: { ...place, ip, ...(status ? { status } : {}) } });
+      } else {
+        await prisma.topologyNode.create({
+          data: { id: INTERNET_NODE_ID, label: INTERNET_HOST, ip, type: 'wan', status: status ?? 'online', ...place },
+        });
+      }
+    });
     return;
   }
 
@@ -92,6 +87,28 @@ const syncInternetNode = async (targets: string[], status: 'online' | 'offline' 
   if (existing.ip !== next.ip || (status && existing.status !== status)) {
     await prisma.topologyNode.update({ where: { id: INTERNET_NODE_ID }, data: next });
   }
+};
+
+/**
+ * Deleting the Internet node on the map means "stop checking": otherwise the next cycle
+ * would put it straight back. Turns the check off (empty targets), drops the node and
+ * closes an open Internet Down alert without a Telegram message. Settings turns it on again.
+ */
+export const switchInternetCheckOff = async (author: string): Promise<void> => {
+  await prisma.settings.update({ where: { id: 1 }, data: { internetTargets: '' } });
+  failStreak = 0;
+  downSince = null;
+  await autoResolveAlerts(INTERNET_HOST, ALERT_CATEGORY.internetDown, 'Internet check switched off', undefined, {
+    notify: false,
+  });
+  await removeInternetNode();
+  await writeLog({
+    severity: 'Notice',
+    host: 'NetMonitor-Core',
+    ip: '',
+    tag: '%NETMON-5-INTERNET_TARGETS_CHANGED',
+    message: `${author} removed the Internet node from the map, which switched the Internet check off`,
+  });
 };
 
 /**
