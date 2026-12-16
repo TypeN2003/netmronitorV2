@@ -51,7 +51,7 @@ const shiftOtherNodes = (dy: number) =>
 
 /**
  * Create, update or remove the Internet node so the map matches the settings.
- * It sits alone in tier 0, a thin band above ISP/Router. The band exists only with the
+ * It sits alone in tier 0, the "1. ISP / Internet" band above Router. The band exists only with the
  * node, so adding or removing it moves the rest of the map by the band's height.
  */
 const syncInternetNode = async (targets: string[], status: 'online' | 'offline' | null): Promise<void> => {

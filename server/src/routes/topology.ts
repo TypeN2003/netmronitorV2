@@ -142,7 +142,7 @@ topologyRouter.put(
 /**
  * POST /api/topology/auto-layout
  *
- * Puts every node into its layer row (ISP/Router -> Firewall -> Core -> Distribution ->
+ * Puts every node into its layer row (ISP / Internet -> Router -> Firewall -> Core -> Distribution ->
  * Access), centred, children under their parent. The "Arrange by layer" button.
  */
 topologyRouter.post(
