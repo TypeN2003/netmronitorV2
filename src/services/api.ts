@@ -322,6 +322,8 @@ export const api = {
       request<{ success: true }>('/auth/change-password', {
         method: 'POST',
         body: { currentPassword, newPassword },
+        // A wrong current password answers 401; that must show an error, not sign the user out
+        allowUnauthorized: true,
       }),
 
     forgotPassword: (email: string) =>

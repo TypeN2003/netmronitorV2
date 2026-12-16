@@ -18,8 +18,10 @@ import {
   AlertTriangle,
   Radio,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import { Role } from '../../types';
+import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 
 export const Header: React.FC = () => {
   const { currentUser, logout, isAdmin, isEngineer, isViewer } = useAuth();
@@ -29,6 +31,7 @@ export const Header: React.FC = () => {
   const navigate = useNavigate();
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const [showAlertsDropdown, setShowAlertsDropdown] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchResults, setShowSearchResults] = useState(false);
@@ -368,6 +371,17 @@ export const Header: React.FC = () => {
                 )}
               </div>
 
+              <button
+                onClick={() => {
+                  setShowRoleMenu(false);
+                  setShowChangePassword(true);
+                }}
+                className="w-full text-left px-3 py-2 rounded text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/40 flex items-center gap-2 font-medium transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {t('changePasswordTitle')}
+              </button>
+
               {/* Logout Button */}
               <button
                 onClick={() => {
@@ -383,6 +397,7 @@ export const Header: React.FC = () => {
           )}
         </div>
       </div>
+      {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
     </header>
   );
 };
