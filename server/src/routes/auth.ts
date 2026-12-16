@@ -312,9 +312,14 @@ authRouter.post(
     const { currentPassword, newPassword } = schema.parse(req.body);
     const user = req.user!;
 
+    // A stolen token must not be able to guess the current password without limit
+    const guessKey = `pw:${user.id}`;
+    loginByAccount.check(guessKey, res);
     if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      loginByAccount.fail(guessKey);
       throw new HttpError(401, 'Current password is incorrect', 'BAD_CREDENTIALS');
     }
+    loginByAccount.reset(guessKey);
 
     await prisma.user.update({
       where: { id: user.id },
