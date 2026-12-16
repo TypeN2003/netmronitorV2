@@ -12,6 +12,7 @@ import { syncDiscoveredLinks, type ResolvedNeighbor } from './topology.js';
 import { pollAccessPoints } from './ap-poller.js';
 import { applyVlanRules } from './vlan-placement.js';
 import { ping, type PingResult } from '../utils/ping.js';
+import { probeInternet, applyInternetResult } from './internet-check.js';
 
 export interface PollCycleSummary {
   startedAt: string;
@@ -994,6 +995,8 @@ const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => 
 
   // Phase 1: talk to every device. One ICMP echo alongside the SNMP poll, inside the same
   // cycle: no extra loop and never more often than snmpInterval (ทก. 2.4.6)
+  // The Internet check rides the same cycle (full cycles only), in parallel with the devices
+  const internetProbe = deviceIds ? null : probeInternet(settings.internetTargets, timeoutMs);
   const probes = await mapLimit(pollable, env.snmp.concurrency, async device => {
     const pollTimestamp = nowTimestamp();
     const [result, icmp] = await Promise.all([
@@ -1032,6 +1035,11 @@ const executeCycle = async (deviceIds?: string[]): Promise<PollCycleSummary> => 
       console.error('[poller] access points:', error instanceof Error ? error.message : error)
     );
     await raiseHeldBackAlerts();
+  }
+  if (internetProbe) {
+    await applyInternetResult(await internetProbe, quiet).catch(error =>
+      console.error('[poller] internet check:', error instanceof Error ? error.message : error)
+    );
   }
   await syncTopologyStatus();
   await pruneTelemetry();

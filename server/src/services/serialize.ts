@@ -1,3 +1,4 @@
+import { internetTargetsOf } from './internet-check.js';
 import type {
   AccessPoint,
   Alert,
@@ -464,5 +465,7 @@ export const serializeSettings = (settings: Settings) => ({
   telegramMinSeverity: settings.telegramMinSeverity,
   telegramCooldownMinutes: settings.telegramCooldownMinutes,
   sessionTimeoutMinutes: settings.sessionTimeoutMinutes,
+  // Never saved = the defaults; '' = the Internet check is off
+  internetTargets: internetTargetsOf(settings.internetTargets).join(', '),
   backupPolicy: { lastGlobalBackup: settings.lastGlobalBackup ?? undefined },
 });

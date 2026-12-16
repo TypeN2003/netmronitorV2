@@ -219,6 +219,11 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **NetMonitor หลุดเอง = Alert เดียว** (ผู้ใช้อนุมัติ 2026-12-09 หลังเจอ Critical 7 ตัวพร้อมกันตอนเปลี่ยน IP เครื่อง):
   รอบเต็มที่อุปกรณ์ ≥ 2 ตัวไม่ตอบทั้ง ping และ SNMP พร้อมกัน → Critical `Monitoring Path Lost` (host `NetMonitor-Core`) แทน Unreachable รายตัว
   สถานะยังบันทึกเป็น Offline ตามจริง พอติดต่อได้ ตัวที่ยังล่มจะได้ Alert ของตัวเอง (`monitoringLost` ใน poller.ts, เทสต์ `scripts/monitoring-path-check.mjs`)
+- **โหนด Internet + Alert "Internet Down"** (ผู้ใช้เลือก 2026-12-17, ทก. 2.3.4.1 ชั้น ISP + 2.3.11, `services/internet-check.ts`):
+  รอบเต็มทุกรอบ ping ปลายทาง `Settings.internetTargets` (null = `1.1.1.1,8.8.8.8`, ว่าง = ปิด, สูงสุด 5 IPv4) พร้อมกับอุปกรณ์ ไม่มี loop แยก
+  ไม่มีตัวไหนตอบ 2 รอบติด = Critical `Internet Down` (host `Internet`) ตัวใดตอบ = ปิดพร้อมระยะเวลาที่ล่ม; ถ้า Monitoring Path Lost อยู่ จะไม่แจ้ง (สาเหตุอยู่ใกล้กว่า)
+  โหนดแผนผัง id `node-internet` (type wan, tier 1, ไม่มี deviceId) poller สร้าง/อัปเดต/ลบเอง ลบในแผนผังแล้วรอบถัดไปจะกลับมา ต้องปิดที่หน้าตั้งค่า; ลากเส้นไป Router เอง
+  **ไม่ทำ Warning "เน็ตช้า"** (ผู้ใช้เลือก) ping ออกตาม default route ของเครื่อง NetMonitor (VM1 ออก ens37 NAT ไม่ผ่าน RTR1)
 - **Log พอร์ตจาก poller ใช้ป้าย `%NETMON-4-PORT_DOWN` / `%NETMON-5-PORT_UP`** ไม่ใช่ `%LINK-3-UPDOWN` เพราะอุปกรณ์ส่งของจริงมาทาง Syslog แล้ว
 - **ฐานข้อมูล = MongoDB** (ผู้ใช้เลือก 2026-12-10 แทน SQLite; ทก. 2.6.2 เขียนแค่ "Database" ไม่ระบุยี่ห้อ) ต้องเป็น replica set เพราะใช้ transaction
 - **ออนไลน์ด้วยโดเมนฟรีที่ไม่เปลี่ยน** (ผู้ใช้เลือก 2026-12-10): Tailscale Funnel (`*.ts.net`) แทนโดเมน .com ที่ซื้อ; เดิมเลือก Cloudflare Quick Tunnel แต่ URL สุ่มใหม่ทุก restart และไม่รองรับ SSE จึงเปลี่ยน; SSH ระยะไกลผ่าน Tailscale

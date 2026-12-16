@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   XCircle,
   Wifi,
+  Globe,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -42,6 +43,7 @@ export const DashboardPage: React.FC = () => {
     vlans,
     accessPoints,
     settings,
+    topologyNodes,
     refreshTelemetry,
     isTelemetrySyncing,
     lastSyncAt,
@@ -100,6 +102,8 @@ export const DashboardPage: React.FC = () => {
   const peakInbound = trafficData.reduce((max, p) => Math.max(max, p.inbound), 0);
   const peakOutbound = trafficData.reduce((max, p) => Math.max(max, p.outbound), 0);
   const hasHistory = trafficData.length > 0;
+  // Present only while the Internet check is on (Settings → Internet check targets)
+  const internetNode = topologyNodes.find(n => n.id === 'node-internet');
 
   /**
    * Share of monitored devices that are answering and under their thresholds.
@@ -149,6 +153,21 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Internet check: the poller pings 1.1.1.1 / 8.8.8.8 each cycle and keeps this node's status (ทก. 2.3.4.1, 2.3.11) */}
+          {internetNode && (
+            <button
+              onClick={() => navigate('/topology')}
+              title={`${t('internetCheckTargets')}: ${internetNode.ip}`}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border ${
+                internetNode.status === 'offline'
+                  ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>{internetNode.status === 'offline' ? t('internetDown') : t('internetUp')}</span>
+            </button>
+          )}
           <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
             <span>{t('lastSyncTime')}: {lastSyncAt.slice(11)}</span>
