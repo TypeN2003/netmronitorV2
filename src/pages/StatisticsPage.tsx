@@ -283,7 +283,6 @@ export const StatisticsPage: React.FC = () => {
                   <th className="py-3 px-4 text-right">{t('inbound')}</th>
                   <th className="py-3 px-4 text-right">{t('outbound')}</th>
                   <th className="py-3 px-4 text-right">{t('total')}</th>
-                  <th className="py-3 px-4">{t('connectedMac')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
@@ -311,9 +310,6 @@ export const StatisticsPage: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                       {port.totalMbps}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
-                      {port.connectedMac ?? '—'}
                     </td>
                   </tr>
                 ))}
