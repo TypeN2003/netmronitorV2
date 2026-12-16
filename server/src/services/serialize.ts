@@ -16,6 +16,7 @@ import type {
   Vlan,
   VlanRule,
 } from '@prisma/client';
+import { sshPullSupported } from '../utils/ssh-support.js';
 
 /**
  * Row -> JSON shaping.
@@ -87,6 +88,8 @@ export const serializeDevice = (device: Device) => ({
   sshUsername: device.sshUsername ?? undefined,
   sshPort: device.sshPort,
   canSsh: Boolean(device.sshUsername && device.sshPassword),
+  // The pull speaks Cisco IOS only; servers and other vendors are left out of the picker
+  sshPullSupported: sshPullSupported(device),
   hasSshEnableSecret: Boolean(device.sshEnableSecret),
   sshHostKey: device.sshHostKey ?? undefined,
   lastSshPullAt: device.lastSshPullAt ?? undefined,

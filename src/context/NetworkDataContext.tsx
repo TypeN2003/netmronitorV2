@@ -135,7 +135,7 @@ interface NetworkDataContextType {
   pullBackupOverSsh: (
     deviceId: string,
     versionTag?: string
-  ) => Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean }>;
+  ) => Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean; code?: string }>;
   deleteBackup: (backupId: string) => Promise<ActionResult>;
   restoreBackup: (backupId: string) => Promise<ActionResult & { message?: string }>;
   runGlobalBackup: (onProgress?: (percent: number, currentDevice: string) => void) => Promise<ActionResult>;
@@ -519,7 +519,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const pullBackupOverSsh = async (
     deviceId: string,
     versionTag?: string
-  ): Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean }> => {
+  ): Promise<ActionResult & { backup?: ConfigBackup; unchanged?: boolean; code?: string }> => {
     try {
       const { unchanged, ...backup } = await api.backups.pull({ deviceId, versionTag });
       setBackups(prev => [backup, ...prev]);
@@ -527,7 +527,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       await refetchDevices();
       return { success: true, backup, unchanged };
     } catch (error) {
-      return { success: false, error: describe(error) };
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
     }
   };
 

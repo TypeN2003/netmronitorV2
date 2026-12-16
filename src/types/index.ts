@@ -122,6 +122,8 @@ export interface NetworkDevice {
   sshPort?: number;
   /** True when a username and password are stored, so "Pull over SSH" can run. */
   canSsh?: boolean;
+  /** The SSH config pull speaks Cisco IOS only; false for servers and other vendors */
+  sshPullSupported?: boolean;
   hasSshEnableSecret?: boolean;
   /** SHA-256 of the host key recorded on the first pull (trust on first use). */
   sshHostKey?: string;

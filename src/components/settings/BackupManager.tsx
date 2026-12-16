@@ -4,6 +4,7 @@ import { useNetworkData } from '../../context/NetworkDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { ConfigBackup } from '../../types';
 import { Pager } from '../layout/Pager';
+import { SshDevicePicker } from './SshDevicePicker';
 import { diffConfigLines, foldUnchanged } from '../../utils/config-diff';
 import {
   HardDrive,
@@ -28,6 +29,23 @@ import {
 } from 'lucide-react';
 
 const BACKUP_PAGE_SIZE = 10;
+
+/** Error codes from POST /api/backups/pull, shown in the selected language */
+const SSH_ERROR_KEYS: Record<string, string> = {
+  SSH_NO_CONFIG: 'sshErrNoConfig',
+  SSH_TIMEOUT: 'sshErrTimeout',
+  SSH_REFUSED: 'sshErrRefused',
+  SSH_UNREACHABLE: 'sshErrUnreachable',
+  SSH_AUTH: 'sshErrAuth',
+  SSH_HANDSHAKE: 'sshErrHandshake',
+  SSH_NOT_PRIVILEGED: 'sshErrNotPrivileged',
+  SSH_DENIED: 'sshErrDenied',
+  SSH_CLOSED: 'sshErrClosed',
+  SSH_HOSTKEY_CHANGED: 'sshErrHostKey',
+  NO_SSH_CREDENTIALS: 'sshErrNoCredentials',
+  PULL_IN_PROGRESS: 'sshErrInProgress',
+  SSH_UNSUPPORTED: 'sshErrUnsupported',
+};
 
 export const BackupManager: React.FC = () => {
   const { t } = useLanguage();
@@ -57,7 +75,8 @@ export const BackupManager: React.FC = () => {
     const result = await pullBackupOverSsh(pullDevice.id);
     setPulling(false);
     if (!result.success) {
-      setPullError(result.error ?? t('sshPullFailed'));
+      const key = result.code ? SSH_ERROR_KEYS[result.code] : undefined;
+      setPullError(key ? t(key) : result.error ?? t('sshPullFailed'));
       return;
     }
     showNotification(
@@ -340,21 +359,14 @@ export const BackupManager: React.FC = () => {
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{t('sshPullSub')}</p>
           </div>
-          <select
+          <SshDevicePicker
+            devices={devices}
             value={pullDeviceId}
-            onChange={e => {
-              setPullDeviceId(e.target.value);
+            onChange={id => {
+              setPullDeviceId(id);
               setPullError(null);
             }}
-            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none min-w-[260px]"
-          >
-            <option value="">{t('sshPullPick')}</option>
-            {devices.map(d => (
-              <option key={d.id} value={d.id} disabled={!d.canSsh}>
-                {d.name} ({d.ip}){d.canSsh ? '' : ` · ${t('sshPullNoLogin')}`}
-              </option>
-            ))}
-          </select>
+          />
           <button
             type="button"
             onClick={handlePullOverSsh}
@@ -381,7 +393,7 @@ export const BackupManager: React.FC = () => {
             {pullError}
           </p>
         )}
-        {devices.length > 0 && !devices.some(d => d.canSsh) && (
+        {devices.length > 0 && !devices.some(d => d.canSsh && d.sshPullSupported !== false) && (
           <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">{t('sshPullNoneConfigured')}</p>
         )}
       </div>
