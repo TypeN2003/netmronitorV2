@@ -26,11 +26,13 @@ export const guessPurpose = (id: number, name: string): VlanPurpose => {
 };
 
 /** Every condition the rule sets must hold; a rule with no conditions matches nothing. */
-export const ruleMatches = (rule: VlanRule, vlan: Pick<Vlan, 'id' | 'name' | 'subnet'>): boolean => {
+export const ruleMatches = (rule: VlanRule, vlan: Pick<Vlan, 'vlanId' | 'deviceId' | 'name' | 'subnet'>): boolean => {
   const checks: boolean[] = [];
   if (rule.vlanFrom !== null || rule.vlanTo !== null) {
-    checks.push(vlan.id >= (rule.vlanFrom ?? 1) && vlan.id <= (rule.vlanTo ?? 4094));
+    checks.push(vlan.vlanId >= (rule.vlanFrom ?? 1) && vlan.vlanId <= (rule.vlanTo ?? 4094));
   }
+  // "Everything R330A routes is building 3": the same VLAN number elsewhere does not match
+  if (rule.gatewayDeviceId) checks.push(vlan.deviceId === rule.gatewayDeviceId);
   if (rule.subnetPrefix.trim()) checks.push(vlan.subnet.trim().startsWith(rule.subnetPrefix.trim()));
   if (rule.nameContains.trim()) checks.push(vlan.name.toLowerCase().includes(rule.nameContains.trim().toLowerCase()));
   return checks.length > 0 && checks.every(Boolean);
@@ -56,9 +58,9 @@ export const applyVlanRules = async (): Promise<number> => {
           ruleId: rule.id,
           floorId: rule.floorId,
           room: rule.room,
-          purpose: rule.purpose || guessPurpose(vlan.id, vlan.name),
+          purpose: rule.purpose || guessPurpose(vlan.vlanId, vlan.name),
         }
-      : { assignedBy: 'auto', ruleId: null, floorId: null, room: '', purpose: guessPurpose(vlan.id, vlan.name) };
+      : { assignedBy: 'auto', ruleId: null, floorId: null, room: '', purpose: guessPurpose(vlan.vlanId, vlan.name) };
     const unchanged =
       vlan.assignedBy === data.assignedBy &&
       vlan.ruleId === data.ruleId &&

@@ -94,7 +94,7 @@ portsRouter.post(
     const { vlan } = z.object({ vlan: z.number().int().min(1).max(4094) }).parse(req.body);
     const { device, port } = await findPort(req.params.deviceId, req.params.portId);
 
-    const known = await prisma.vlan.findUnique({ where: { id: vlan } });
+    const known = await prisma.vlan.findFirst({ where: { vlanId: vlan } });
     if (!known) {
       throw new HttpError(
         400,

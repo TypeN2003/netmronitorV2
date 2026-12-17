@@ -117,6 +117,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 เพิ่มในหน้าเว็บด้วย IP `127.0.0.1` พอร์ต SNMP `11611`
 ตัวเลือก: `--ports 48` `--uplinks 4` (จำนวนพอร์ต), `--name` `--peer` `--peer-port` (เพื่อนบ้าน LLDP ของ Te1/1/1), `--temp 78` (เกินเกณฑ์อุณหภูมิ),
 `--flap 6` (Te1/1/1 ขึ้น/ลงทุก 6 วิ ทดสอบ Port Down/Recovery), `--model 2960` (WS-C2960-48PST-L: Fa0/1–48 + Gi0/1–2 พร้อมค่า PoE ต่อพอร์ต)
+`--svi 305:10.55.10.1/24,10:10.99.3.1/24` (SVI มี IP ทำให้สวิตช์นี้เป็นเกตเวย์ของ VLAN นั้น ทดสอบ VLAN เลขเดียวกันคนละตึก)
 และ vmVlan เขียนได้ (ทดสอบกำหนด VLAN)
 รันสองตัว (`11611` + `11612 --name Lab-Dist-SW-01`) แล้วเพิ่มเป็น `127.0.0.1` / `127.0.0.2` จะได้เส้น Topology พร้อมเลขพอร์ต
 
@@ -303,6 +304,13 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
   VLAN มี `room`, `purpose` (pc/server/ap/management/voice/other) และ `assignedBy`: manual = คนกำหนด (กฎไม่ทับ),
   rule = ตรงกฎใน `VlanRule` (ช่วงเลข VLAN / subnet ขึ้นต้น / ชื่อมีคำ ต้องตรงทุกเงื่อนไขที่ใส่ ลำดับน้อยชนะ), auto = ไม่ตรงกฎ ประเภทเดาจากชื่อ (VLAN 99 = management)
   `applyVlanRules()` (`services/vlan-placement.ts`) รันตอนบูต ตอนแก้กฎ และตอนพบ VLAN ใหม่ ยังไม่ได้ใส่แผน IP จริงของคณะ ผู้ใช้ต้องตั้งกฎเอง
+- **VLAN แยกตามสวิตช์เกตเวย์** (ผู้ใช้สั่ง 2026-12-17 หลังเห็น config R101C/R330A ที่ใช้ VLAN 305 คนละ subnet, ทก. 2.3.1 / 2.3.11.1.4 / หน้า VLAN):
+  หนึ่งแถว = เลข VLAN (`vlanId`) + สวิตช์ที่มี SVI แบบมี IP ของ VLAN นั้น (`deviceId`, อ่านจาก IP-MIB ipAddrTable + ชื่อ interface `Vl305`/`Vlan305` ใน `readSvis()`)
+  `Vlan.id` เป็น string แล้ว (เดิมคือเลข VLAN) แถวเก่าย้ายเองตอนบูต (`migrateLegacyVlans()` → id `vlan-legacy-<เลข>`, deviceId null)
+  `deviceId` null = เห็นแค่ชั้น L2 / คนเพิ่มเองไม่ผูกสวิตช์ — เกตเวย์ตัวแรกของเลขนั้นรับแถวนี้ไป (ตำแหน่งตึก/ห้องคงเดิม) ตัวถัดไปได้แถวใหม่
+  พอร์ตนับเข้าแถวไหน (`vlanRowResolver()` ใน `services/vlan-owners.ts`): SVI ของตัวเอง → มีแถวเดียว → เกตเวย์ที่ใกล้ที่สุดตามเส้น Topology → แถว null
+  ผลเก็บใน `memberDeviceIds` (หน้า VLAN ใช้แสดงสวิตช์/พอร์ต) Alert ทราฟฟิก VLAN ชื่อ `VLAN 305 (ชื่อ) @ <สวิตช์>`; กฎจัดตำแหน่งมีเงื่อนไข "สวิตช์เกตเวย์" (`gatewayDeviceId`) เพิ่ม
+  ไม่ใส่ unique index (เอกสารเก่าไม่มีฟิลด์ใหม่ db push จะล้ม) กันซ้ำในโค้ด + discovery ทำทีละตัว (`discoveryChain`); กำหนด VLAN ให้พอร์ตยังใช้เลข VLAN
 - **Alert แสดงภาษาไทยได้:** ใช้ฟิลด์ `categoryTh` / `messageTh` ผ่าน `alertText(alert, lang)`
 
 ## สิ่งที่เปลี่ยนตอนต่อ backend (รอบล่าสุด)

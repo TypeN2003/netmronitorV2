@@ -57,6 +57,8 @@ const inputClass =
 
 const sumTraffic = (vlans: VlanInfo[]) => Math.round(vlans.reduce((s, v) => s + v.trafficRateMbps, 0) * 10) / 10;
 const sumPorts = (vlans: VlanInfo[]) => vlans.reduce((s, v) => s + v.activePorts, 0);
+/** VLAN number first; the same number on two buildings' switches sorts by switch name */
+const byVlan = (a: VlanInfo, b: VlanInfo) => a.vlanId - b.vlanId || (a.deviceName ?? '').localeCompare(b.deviceName ?? '');
 
 export const VlansPage: React.FC = () => {
   const { t } = useLanguage();
@@ -69,7 +71,7 @@ export const VlansPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [purposeFilter, setPurposeFilter] = useState<VlanPurpose | 'all'>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [openVlan, setOpenVlan] = useState<number | null>(null);
+  const [openVlan, setOpenVlan] = useState<string | null>(null);
   const [vlanModal, setVlanModal] = useState<{ vlan?: VlanInfo } | null>(null);
   const [ruleModal, setRuleModal] = useState<{ rule?: VlanRule } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,8 +94,9 @@ export const VlansPage: React.FC = () => {
     if (!q) return true;
     const f = v.floorId ? floorById.get(v.floorId) : undefined;
     return (
-      String(v.id).includes(q) ||
+      String(v.vlanId).includes(q) ||
       v.name.toLowerCase().includes(q) ||
+      (v.deviceName ?? '').toLowerCase().includes(q) ||
       v.subnet.includes(q) ||
       v.room.toLowerCase().includes(q) ||
       (f ? `${f.building} ${f.name}`.toLowerCase().includes(q) : false)
@@ -111,14 +114,14 @@ export const VlansPage: React.FC = () => {
       const here = placed.filter(v => v.floorId === floor.id);
       if (here.length === 0) continue;
       const rooms = new Map<string, VlanInfo[]>();
-      for (const v of [...here].sort((a, b) => a.room.localeCompare(b.room) || a.id - b.id)) {
+      for (const v of [...here].sort((a, b) => a.room.localeCompare(b.room) || byVlan(a, b))) {
         rooms.set(v.room, [...(rooms.get(v.room) ?? []), v]);
       }
       const floorsOfBuilding = buildings.get(floor.building) ?? new Map();
       floorsOfBuilding.set(floor.id, { floor, rooms });
       buildings.set(floor.building, floorsOfBuilding);
     }
-    const unplaced = filtered.filter(v => !v.floorId || !floorById.has(v.floorId)).sort((a, b) => a.id - b.id);
+    const unplaced = filtered.filter(v => !v.floorId || !floorById.has(v.floorId)).sort(byVlan);
     return { buildings: [...buildings.entries()], unplaced };
   }, [filtered, floors, floorById]);
 
@@ -133,11 +136,20 @@ export const VlansPage: React.FC = () => {
       return next;
     });
 
-  /** Switch ports carrying this VLAN, by device */
-  const carriers = (vlanId: number) =>
-    devices
-      .map(d => ({ device: d, ports: (portsByDevice[d.id] ?? []).filter(p => p.vlan === vlanId) }))
+  /**
+   * Switch ports in this VLAN row, by device. The server decides which switches count
+   * toward which gateway (memberDeviceIds); before its first rollup, fall back to the
+   * gateway itself, or to every switch when the number exists only once.
+   */
+  const carriers = (v: VlanInfo) => {
+    const single = vlans.filter(o => o.vlanId === v.vlanId).length === 1;
+    const member = (id: string) =>
+      v.memberDeviceIds.length > 0 ? v.memberDeviceIds.includes(id) : single || id === v.deviceId;
+    return devices
+      .filter(d => member(d.id))
+      .map(d => ({ device: d, ports: (portsByDevice[d.id] ?? []).filter(p => p.vlan === v.vlanId) }))
       .filter(x => x.ports.length > 0);
+  };
 
   const handleReapply = async () => {
     setApplying(true);
@@ -162,10 +174,20 @@ export const VlansPage: React.FC = () => {
         >
           <span className="flex items-center gap-1.5 font-mono font-bold text-cyan-600 dark:text-cyan-400">
             {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            VLAN {v.id}
+            VLAN {v.vlanId}
           </span>
           <span className="min-w-0">
             <span className="font-semibold text-slate-900 dark:text-white">{v.name}</span>
+            {/* Which building's VLAN this is: the switch whose SVI routes it */}
+            {v.deviceName && (
+              <span
+                title={t('vlanGatewayHint')}
+                className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-slate-600 dark:text-slate-300"
+              >
+                <Network className="w-3 h-3" />
+                {v.deviceName}
+              </span>
+            )}
             <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${PURPOSE_STYLE[v.purpose]}`}>
               {t(PURPOSE_KEY[v.purpose])}
             </span>
@@ -205,7 +227,7 @@ export const VlansPage: React.FC = () => {
           <div className="px-4 pb-3 pl-10 text-xs space-y-1.5 bg-cyan-50/40 dark:bg-cyan-950/10">
             {v.description && <p className="text-[11px] text-slate-500 pt-1">{v.description}</p>}
             {(() => {
-              const list = carriers(v.id);
+              const list = carriers(v);
               if (list.length === 0) return <p className="text-slate-400 pt-1">{t('vlanNoPorts')}</p>;
               return list.map(({ device, ports }) => (
                 <div key={device.id} className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -458,6 +480,9 @@ export const VlansPage: React.FC = () => {
                       rule.vlanFrom != null || rule.vlanTo != null ? `VLAN ${rule.vlanFrom ?? 1}–${rule.vlanTo ?? 4094}` : '',
                       rule.subnetPrefix ? `subnet ${rule.subnetPrefix}*` : '',
                       rule.nameContains ? `${t('vlanName')} ∋ "${rule.nameContains}"` : '',
+                      rule.gatewayDeviceId
+                        ? `${t('vlanGatewaySwitch')}: ${devices.find(d => d.id === rule.gatewayDeviceId)?.name ?? '?'}`
+                        : '',
                     ].filter(Boolean);
                     return (
                       <tr key={rule.id}>
@@ -502,7 +527,7 @@ export const VlansPage: React.FC = () => {
         </div>
       )}
 
-      {vlanModal && <VlanModal vlan={vlanModal.vlan} floors={floors} existingIds={vlans.map(v => v.id)} onClose={() => setVlanModal(null)} />}
+      {vlanModal && <VlanModal vlan={vlanModal.vlan} floors={floors} existing={vlans} onClose={() => setVlanModal(null)} />}
       {ruleModal && (
         <RuleModal
           rule={ruleModal.rule}
@@ -561,16 +586,39 @@ const Modal: React.FC<{ title: string; onClose: () => void; children: React.Reac
 
 // ---------------------------------------------------------------- add / edit VLAN
 
-const VlanModal: React.FC<{ vlan?: VlanInfo; floors: FloorPlan[]; existingIds: number[]; onClose: () => void }> = ({
+/** Every device can be picked as a gateway; the ones that route VLANs (L3 switches, routers) are what make sense */
+const GatewaySelect: React.FC<{ value: string; onChange: (v: string) => void; disabled?: boolean; emptyLabel: string }> = ({
+  value,
+  onChange,
+  disabled,
+  emptyLabel,
+}) => {
+  const { devices } = useNetworkData();
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={inputClass}>
+      <option value="">{emptyLabel}</option>
+      {[...devices]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(d => (
+          <option key={d.id} value={d.id}>
+            {d.name} ({d.ip})
+          </option>
+        ))}
+    </select>
+  );
+};
+
+const VlanModal: React.FC<{ vlan?: VlanInfo; floors: FloorPlan[]; existing: VlanInfo[]; onClose: () => void }> = ({
   vlan,
   floors,
-  existingIds,
+  existing,
   onClose,
 }) => {
   const { t } = useLanguage();
   const { addVlan, updateVlan } = useNetworkData();
   const [form, setForm] = useState({
-    id: vlan ? String(vlan.id) : '',
+    id: vlan ? String(vlan.vlanId) : '',
+    deviceId: vlan?.deviceId ?? '',
     name: vlan?.name ?? '',
     subnet: vlan?.subnet ?? '',
     gateway: vlan?.gateway ?? '',
@@ -601,10 +649,13 @@ const VlanModal: React.FC<{ vlan?: VlanInfo; floors: FloorPlan[]; existingIds: n
     } else {
       const id = Number(form.id);
       if (!Number.isInteger(id) || id < 1 || id > 4094) return setError(t('vlanIdRange'));
-      if (existingIds.includes(id)) return setError(`${t('vlanExists')} (${id})`);
+      if (existing.some(v => v.vlanId === id && (v.deviceId ?? '') === form.deviceId)) {
+        return setError(`${t('vlanExists')} (${id})`);
+      }
       setSaving(true);
       res = await addVlan({
-        id,
+        vlanId: id,
+        deviceId: form.deviceId || null,
         name: form.name.trim(),
         subnet: form.subnet.trim() || undefined,
         gateway: form.gateway.trim() || undefined,
@@ -618,7 +669,7 @@ const VlanModal: React.FC<{ vlan?: VlanInfo; floors: FloorPlan[]; existingIds: n
   };
 
   return (
-    <Modal title={vlan ? `${t('vlanEdit')} · VLAN ${vlan.id}` : t('addVlan')} onClose={onClose}>
+    <Modal title={vlan ? `${t('vlanEdit')} · VLAN ${vlan.vlanId}` : t('addVlan')} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3 text-xs">
         <div className="grid grid-cols-3 gap-3">
           <Field label={t('vlanId')}>
@@ -636,7 +687,12 @@ const VlanModal: React.FC<{ vlan?: VlanInfo; floors: FloorPlan[]; existingIds: n
           <Field label={t('vlanDescription')}>
             <input value={form.description} onChange={e => set('description', e.target.value)} className={inputClass} />
           </Field>
+          <Field label={t('vlanGatewaySwitch')} className="col-span-3">
+            {/* Fixed once created: discovery owns it (the switch with the SVI) */}
+            <GatewaySelect value={form.deviceId} onChange={v => set('deviceId', v)} disabled={Boolean(vlan)} emptyLabel={t('vlanNoGateway')} />
+          </Field>
         </div>
+        <p className="text-[11px] text-slate-400">{t('vlanGatewayHint')}</p>
 
         <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
           <label className="flex items-start gap-2 cursor-pointer">
@@ -697,6 +753,7 @@ const RuleModal: React.FC<{ rule?: VlanRule; floors: FloorPlan[]; onClose: () =>
     vlanTo: rule?.vlanTo != null ? String(rule.vlanTo) : '',
     subnetPrefix: rule?.subnetPrefix ?? '',
     nameContains: rule?.nameContains ?? '',
+    gatewayDeviceId: rule?.gatewayDeviceId ?? '',
     floorId: rule?.floorId ?? '',
     room: rule?.room ?? '',
     purpose: (rule?.purpose ?? '') as VlanPurpose | '',
@@ -715,6 +772,7 @@ const RuleModal: React.FC<{ rule?: VlanRule; floors: FloorPlan[]; onClose: () =>
       vlanTo: num(form.vlanTo),
       subnetPrefix: form.subnetPrefix.trim(),
       nameContains: form.nameContains.trim(),
+      gatewayDeviceId: form.gatewayDeviceId || null,
       floorId: form.floorId || null,
       room: form.room.trim(),
       purpose: form.purpose,
@@ -752,6 +810,9 @@ const RuleModal: React.FC<{ rule?: VlanRule; floors: FloorPlan[]; onClose: () =>
           </Field>
           <Field label={t('vlanRuleNameContains')}>
             <input value={form.nameContains} onChange={e => set('nameContains', e.target.value)} placeholder="LAB" className={inputClass} />
+          </Field>
+          <Field label={t('vlanGatewaySwitch')} className="col-span-2">
+            <GatewaySelect value={form.gatewayDeviceId} onChange={v => set('gatewayDeviceId', v)} emptyLabel={t('vlanRuleAnyGateway')} />
           </Field>
         </div>
         <p className="text-[11px] text-slate-400">{t('vlanRuleWhenHint')}</p>

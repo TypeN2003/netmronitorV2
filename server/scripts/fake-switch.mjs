@@ -3,7 +3,7 @@
  *
  *   node scripts/fake-switch.mjs [port] [community] [--name N] [--peer N] [--peer-port P]
  *                                [--temp C] [--flap SECONDS] [--ports N] [--uplinks M]
- *                                [--model 2960]
+ *                                [--model 2960] [--svi 305:10.55.10.1/24,99:10.99.3.1/24]
  *
  * Modelled on a Cisco C9200L-24T-4X: 24 copper ports GigabitEthernet1/0/1-24 and four
  * 10G SFP+ uplinks TenGigabitEthernet1/1/1-4.
@@ -20,6 +20,9 @@
  *                GigabitEthernet0/1-2 uplinks. Serves the Cisco PoE table (milliwatts per
  *                port, indexed group.port = 1.1-1.48) so the PoE column can be tested.
  *                Fa0/1 and the uplink Gi0/1 share PoE key 1.1, like the real switch.
+ *   --svi        addressed SVIs ("interface Vlan305") that make this switch the gateway of
+ *                those VLANs: ifName Vl<N> plus IP-MIB ipAddrTable. Two switches with the
+ *                same VLAN on different subnets = two rows on the VLAN page.
  *
  * Copper port 8 has a failing cable (CRC errors) and a few ports are unplugged, like a
  * real access switch. The first uplink is connected; the other uplinks are empty cages.
@@ -283,6 +286,35 @@ for (const p of ports) {
     p === uplink ? `Uplink to ${peerName}` : p.uplink ? '' : `Access port ${p.ifIndex}`,
   ]);
 }
+
+// ---------------------------------------------------------------- SVIs (--svi)
+
+const SVIS = String(flag('svi', ''))
+  .split(',')
+  .map(s => /^(\d{1,4}):(\d+\.\d+\.\d+\.\d+)\/(\d{1,2})$/.exec(s.trim()))
+  .filter(Boolean)
+  .map((m, i) => ({ vlan: Number(m[1]), ip: m[2], prefix: Number(m[3]), ifIndex: PORT_COUNT + 100 + i }));
+
+const maskOf = (prefix) =>
+  [0, 1, 2, 3].map(i => (prefix >= (i + 1) * 8 ? 255 : prefix <= i * 8 ? 0 : 256 - 2 ** (8 - (prefix - i * 8)))).join('.');
+
+for (const svi of SVIS) {
+  // propVirtual (53): the collector does not treat it as a port
+  mib.addTableRow('ifTable', [svi.ifIndex, `Vlan${svi.vlan}`, 53, 1_000_000_000, macFor(svi.ifIndex), 1, 1, 0, 0, 0, 0]);
+  mib.addTableRow('ifXTable', [svi.ifIndex, `Vl${svi.vlan}`, toCounter64(0), toCounter64(0), 1000, '']);
+}
+table(
+  'ipAddrTable',
+  '1.3.6.1.2.1.4.20.1',
+  [
+    { number: 1, name: 'ipAdEntAddr', type: O.IpAddress },
+    { number: 2, name: 'ipAdEntIfIndex', type: O.Integer },
+    { number: 3, name: 'ipAdEntNetMask', type: O.IpAddress },
+  ],
+  ['ipAdEntAddr'],
+  SVIS.map(s => [s.ip, s.ifIndex, maskOf(s.prefix)])
+);
+if (SVIS.length > 0) console.log(`[fake-switch] SVIs: ${SVIS.map(s => `Vlan${s.vlan} ${s.ip}/${s.prefix}`).join(', ')}`);
 
 // The FCS column has to keep climbing: the collector judges a port faulty on the
 // DELTA since the last poll, so a frozen counter would read as a healthy port.

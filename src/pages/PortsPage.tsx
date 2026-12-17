@@ -43,6 +43,13 @@ export const PortsPage: React.FC = () => {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(requestedDeviceId ?? '');
   const [selectedPort, setSelectedPort] = useState<PortInfo | null>(null);
 
+  // A port takes a VLAN number; the same number can be a row on several buildings'
+  // switches, so list each number once and prefer the name this switch routes it by
+  const vlanChoices = [...vlans]
+    .sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId))
+    .filter((v, i, all) => all.findIndex(o => o.vlanId === v.vlanId) === i)
+    .sort((a, b) => a.vlanId - b.vlanId);
+
   /**
    * Pick which switch to show.
    *
@@ -105,7 +112,7 @@ export const PortsPage: React.FC = () => {
       setPortActionError(res.error ?? t('portChangeFailed'));
       return;
     }
-    const name = vlans.find(v => v.id === vlanDraft)?.name ?? `VLAN${vlanDraft}`;
+    const name = vlanChoices.find(v => v.vlanId === vlanDraft)?.name ?? `VLAN${vlanDraft}`;
     setSelectedPort(prev => (prev ? { ...prev, vlan: vlanDraft, vlanName: name } : prev));
     setPortActionOk(`${selectedPort.name} → VLAN ${vlanDraft} (${name})`);
     setVlanDraft(null);
@@ -343,14 +350,14 @@ export const PortsPage: React.FC = () => {
                         disabled={isSettingVlan}
                         className="min-w-0 flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 font-mono text-[11px] text-slate-800 dark:text-slate-200"
                       >
-                        {!vlans.some(v => v.id === selectedPort.vlan) && (
+                        {!vlanChoices.some(v => v.vlanId === selectedPort.vlan) && (
                           <option value={selectedPort.vlan}>
                             VLAN {selectedPort.vlan} ({selectedPort.vlanName})
                           </option>
                         )}
-                        {vlans.map(v => (
-                          <option key={v.id} value={v.id}>
-                            VLAN {v.id} ({v.name})
+                        {vlanChoices.map(v => (
+                          <option key={v.id} value={v.vlanId}>
+                            VLAN {v.vlanId} ({v.name})
                           </option>
                         ))}
                       </select>

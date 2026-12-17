@@ -12,6 +12,7 @@ import {
 import {
   SYSTEM,
   IF_MIB,
+  IP_MIB,
   IF_ADMIN_STATUS,
   IF_OPER_STATUS,
   PHYSICAL_IF_TYPES,
@@ -97,6 +98,20 @@ export interface PolledVlan {
   name: string;
 }
 
+/**
+ * A VLAN this device routes: its SVI ("interface Vlan305") has an IP address, so this
+ * device is that VLAN's gateway. The same VLAN number on another L3 switch with its own
+ * SVI is a different network (VTP transparent, e.g. VLAN 305 = 10.55.10.0/24 on R101C
+ * but 10.55.31.0/24 on R330A).
+ */
+export interface PolledSvi {
+  vlanId: number;
+  /** The SVI address, i.e. the VLAN's default gateway, e.g. 10.55.10.1 */
+  ip: string;
+  /** Network in CIDR form, e.g. 10.55.10.0/24 */
+  subnet: string;
+}
+
 export interface PollSuccess {
   reachable: true;
   /** SNMP round-trip time for the system GET, used in place of an ICMP ping. */
@@ -119,6 +134,8 @@ export interface PollSuccess {
   temp: number | null;
   interfaces: PolledInterface[];
   vlans: PolledVlan[];
+  /** VLANs whose gateway is this device (empty on a pure L2 switch) */
+  svis: PolledSvi[];
   neighbors: PolledNeighbor[];
   /** OIDs the agent did not answer. Surfaced so the UI can explain a 0% CPU reading. */
   missing: string[];
@@ -728,6 +745,50 @@ const readNeighbors = async (
 
 // ---------------------------------------------------------------- VLANs
 
+/** Cisco ifName "Vl305", ifDescr "Vlan305"; other vendors "vlan.305", "VLAN 305" */
+const SVI_NAME = /^(?:vlan|vl)[\s._-]*(\d{1,4})$/i;
+
+const prefixLength = (mask: string): number =>
+  mask
+    .split('.')
+    .map(Number)
+    .reduce((bits, octet) => bits + (Number.isInteger(octet) ? octet.toString(2).replace(/0/g, '').length : 0), 0);
+
+const networkOf = (ip: string, mask: string): string => {
+  const a = ip.split('.').map(Number);
+  const m = mask.split('.').map(Number);
+  return a.map((octet, i) => octet & (m[i] ?? 0)).join('.');
+};
+
+/**
+ * The device's SVI addresses from IP-MIB ipAddrTable, matched to "Vlan<N>" interfaces.
+ * A device with an addressed SVI for VLAN N is that VLAN's gateway. The first address
+ * wins when an SVI has secondaries.
+ */
+const readSvis = async (session: SnmpSession, interfaces: PolledInterface[]): Promise<PolledSvi[]> => {
+  const vlanByIfIndex = new Map<number, number>();
+  for (const iface of interfaces) {
+    const match = SVI_NAME.exec(iface.name.trim()) ?? SVI_NAME.exec(iface.description.trim());
+    const vlanId = match ? Number(match[1]) : NaN;
+    if (vlanId >= 1 && vlanId <= 4094) vlanByIfIndex.set(iface.ifIndex, vlanId);
+  }
+  if (vlanByIfIndex.size === 0) return [];
+
+  const [ifIndexes, masks] = await Promise.all([
+    session.tryWalk(IP_MIB.ipAdEntIfIndex),
+    session.tryWalk(IP_MIB.ipAdEntNetMask),
+  ]);
+  const svis = new Map<number, PolledSvi>();
+  for (const [ip, ifIndexValue] of ifIndexes) {
+    const vlanId = vlanByIfIndex.get(asInt(ifIndexValue, -1));
+    if (vlanId === undefined || svis.has(vlanId) || !/^\d+\.\d+\.\d+\.\d+$/.test(ip)) continue;
+    const mask = asString(masks.get(ip), '');
+    const subnet = /^\d+\.\d+\.\d+\.\d+$/.test(mask) ? `${networkOf(ip, mask)}/${prefixLength(mask)}` : '';
+    svis.set(vlanId, { vlanId, ip, subnet });
+  }
+  return [...svis.values()].sort((a, b) => a.vlanId - b.vlanId);
+};
+
 const readVlans = async (session: SnmpSession, vendor: Vendor): Promise<PolledVlan[]> => {
   const vlans = new Map<number, string>();
 
@@ -805,6 +866,7 @@ export const pollDevice = async (target: SnmpTarget, options: { withPorts?: bool
 
       const interfaces = options.withPorts === false ? [] : await readInterfaces(session, vendor);
       const vlans = options.withPorts === false ? [] : await readVlans(session, vendor);
+      const svis = options.withPorts === false ? [] : await readSvis(session, interfaces);
       const neighbors = options.withPorts === false ? [] : await readNeighbors(session, interfaces, missing);
 
       // Device MAC: the first physical interface that reports one
@@ -830,6 +892,7 @@ export const pollDevice = async (target: SnmpTarget, options: { withPorts?: bool
         temp: missing.includes('temp') ? null : temp,
         interfaces,
         vlans,
+        svis,
         neighbors,
         missing,
       } satisfies PollSuccess;

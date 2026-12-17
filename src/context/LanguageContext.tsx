@@ -683,6 +683,10 @@ const translations: Record<Language, Record<string, string>> = {
     portReadOnlyHint: 'โหมดดูอย่างเดียว: การสั่งปิด/เปิดพอร์ตต้องมีสิทธิ์ Engineer หรือ Admin',
     vlanIdRange: 'VLAN ID ต้องอยู่ระหว่าง 1 ถึง 4094',
     vlanExists: 'VLAN นี้มีอยู่แล้ว',
+    vlanGatewaySwitch: 'สวิตช์เกตเวย์',
+    vlanNoGateway: 'ไม่ระบุ (ไม่ผูกกับสวิตช์ตึกใด)',
+    vlanRuleAnyGateway: 'ทุกสวิตช์',
+    vlanGatewayHint: 'VLAN เลขเดียวกันในคนละตึกเป็นคนละเครือข่าย ระบบจึงแยกแถวตามสวิตช์ที่มี SVI (interface Vlan) ของ VLAN นั้น พอร์ตของสวิตช์ชั้นล่างนับเข้าเกตเวย์ที่ต่ออยู่ใกล้ที่สุดในแผนผัง',
     vlanCreateFailed: 'บันทึก VLAN ไม่สำเร็จ',
     // Device status = ICMP ping + SNMP (ทก. 2.4.2.2)
     snmpRtt: 'เวลาตอบ SNMP',
@@ -1573,6 +1577,10 @@ const translations: Record<Language, Record<string, string>> = {
     portReadOnlyHint: 'Read-only view: changing a port administratively requires Engineer or Admin clearance.',
     vlanIdRange: 'VLAN ID must be between 1 and 4094',
     vlanExists: 'This VLAN already exists',
+    vlanGatewaySwitch: 'Gateway switch',
+    vlanNoGateway: 'None (not tied to one building\'s switch)',
+    vlanRuleAnyGateway: 'Any switch',
+    vlanGatewayHint: 'The same VLAN number in two buildings is two different networks, so each row belongs to the switch with that VLAN\'s SVI (interface Vlan). Ports on switches below it count toward the nearest gateway on the Topology map.',
     vlanCreateFailed: 'Could not save the VLAN',
     // Device status = ICMP ping + SNMP (ทก. 2.4.2.2)
     snmpRtt: 'SNMP response',

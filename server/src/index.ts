@@ -4,6 +4,7 @@ import { prisma, disconnectPrisma, pingDatabase, assertReplicaSet } from './pris
 import { getSettings } from './services/settings.js';
 import { startPoller, stopPoller } from './services/poller.js';
 import { applyVlanRules } from './services/vlan-placement.js';
+import { migrateLegacyVlans } from './services/vlan-owners.js';
 import { startSyslogListener, stopSyslogListener } from './services/syslog-listener.js';
 
 const main = async (): Promise<void> => {
@@ -29,6 +30,9 @@ const main = async (): Promise<void> => {
   });
 
   // Places VLANs that existed before the placement rules did, and catches rule edits made offline
+  // VLAN rows from before the per-switch split: give them string ids first (vlan-owners.ts)
+  const migrated = await migrateLegacyVlans();
+  if (migrated > 0) console.log(`[boot] Moved ${migrated} VLAN rows to the per-switch layout`);
   await applyVlanRules().catch(error => console.error('[boot] VLAN placement failed:', error));
   startPoller();
   startSyslogListener();

@@ -38,6 +38,14 @@ export const IF_MIB = {
   ifAlias: '1.3.6.1.2.1.31.1.1.1.18',
 } as const;
 
+// ---------------------------------------------------------------- IP-MIB (RFC 4293, legacy ipAddrTable)
+
+/** The device's own IPv4 addresses, indexed by the address. Every IOS / IOS-XE answers it. */
+export const IP_MIB = {
+  ipAdEntIfIndex: '1.3.6.1.2.1.4.20.1.2',
+  ipAdEntNetMask: '1.3.6.1.2.1.4.20.1.3',
+} as const;
+
 /** ifType values the collector treats as a physical switch/router port. */
 export const PHYSICAL_IF_TYPES = new Set([
   6, // ethernetCsmacd

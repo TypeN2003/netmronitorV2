@@ -114,7 +114,8 @@ export const DashboardPage: React.FC = () => {
 
   // Top VLANs traffic consumption
   const vlanChartData = vlans.slice(0, 5).map(v => ({
-    name: `VLAN ${v.id}`,
+    // The same VLAN number can live on several buildings' switches: name the switch too
+    name: v.deviceName ? `VLAN ${v.vlanId} · ${v.deviceName}` : `VLAN ${v.vlanId}`,
     traffic: v.trafficRateMbps,
     fullName: v.name,
   }));

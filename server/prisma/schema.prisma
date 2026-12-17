@@ -143,6 +143,8 @@ model Device {
   backups       Backup[]
   topologyNodes TopologyNode[]
   samples       TelemetrySample[]
+  // VLANs this device is the gateway of
+  vlans         Vlan[]
 }
 
 model Port {
@@ -198,8 +200,23 @@ model Port {
   @@index([deviceId])
 }
 
+/**
+ * One VLAN network. The same 802.1Q number can be several networks: with VTP transparent
+ * each building's L3 switch routes its own VLAN 305 (R101C 10.55.10.0/24, R330A
+ * 10.55.31.0/24), so a row is (vlanId, gateway switch). Ports on L2 switches below a
+ * gateway count towards that gateway's row (refreshVlanRollups in poller.ts).
+ * Uniqueness of (vlanId, deviceId) is kept in code, not an index: rows from before this
+ * model have neither field until migrateLegacyVlans() runs at boot, and a unique index
+ * would make `prisma db push` fail on them first.
+ */
 model Vlan {
-  id              Int     @id @map("_id") // the real 802.1Q VLAN id
+  id              String  @id @map("_id")
+  vlanId          Int // the real 802.1Q VLAN id
+  // The L3 switch whose SVI ("interface Vlan305") routes it, i.e. its gateway.
+  // null = no gateway known: seen only on L2 switches, or documented without a switch.
+  deviceId        String?
+  // Devices whose ports count toward this row (the gateway and the switches below it), set by the poller
+  memberDeviceIds String[] @default([])
   name            String
   subnet          String  @default("")
   gateway         String  @default("")
@@ -224,8 +241,11 @@ model Vlan {
 
   floorRef Floor?    @relation(fields: [floorId], references: [id], onDelete: SetNull)
   rule     VlanRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  device   Device?   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([floorId])
+  @@index([vlanId])
+  @@index([deviceId])
 }
 
 /**
@@ -241,6 +261,9 @@ model VlanRule {
   vlanTo       Int?
   subnetPrefix String  @default("") // matches the start of the VLAN's subnet, e.g. "10.78.1."
   nameContains String  @default("") // case-insensitive
+  // The VLAN's gateway switch, e.g. "everything R330A routes is building 3". Not a relation:
+  // a deleted switch just leaves the rule matching nothing.
+  gatewayDeviceId String?
   // What a match assigns; empty leaves that part alone
   floorId      String?
   room         String  @default("")
