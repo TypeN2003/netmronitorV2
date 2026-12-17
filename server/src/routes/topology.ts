@@ -258,6 +258,8 @@ topologyRouter.patch(
         targetPort: portName,
         route: z.enum(LINK_ROUTES).optional(),
         points: linkPoints,
+        // EtherChannel: how many physical cables the link bundles
+        members: z.number().int().min(1).max(8).optional(),
       })
       .parse(req.body);
     const existing = await prisma.topologyLink.findUnique({ where: { id: req.params.id } });
@@ -272,6 +274,7 @@ topologyRouter.patch(
         // Once a human edits the ports, the poller stops overwriting them
         ...(input.sourcePort !== undefined || input.targetPort !== undefined ? { discovered: false } : {}),
         ...(input.route ? { route: input.route } : {}),
+        ...(input.members !== undefined ? { members: input.members } : {}),
         ...(input.points !== undefined ? { points: input.points.map(({ x, y }) => ({ x: Math.round(x), y: Math.round(y) })) } : {}),
       },
     });

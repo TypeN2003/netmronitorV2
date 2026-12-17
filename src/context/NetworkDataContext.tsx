@@ -181,6 +181,7 @@ interface NetworkDataContextType {
     targetPort?: string;
     route?: TopologyLink['route'];
     points?: TopologyLink['points'];
+    members?: number;
   }
   ) => Promise<ActionResult>;
   deleteTopologyLink: (linkId: string) => Promise<ActionResult>;

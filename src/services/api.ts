@@ -456,6 +456,7 @@ export const api = {
       targetPort?: string;
       route?: TopologyLink['route'];
       points?: TopologyLink['points'];
+      members?: number;
     }
     ) => request<TopologyLink>(`/topology/links/${id}`, { method: 'PATCH', body: input }),
     removeLink: (id: string) => request<{ success: true }>(`/topology/links/${id}`, { method: 'DELETE' }),

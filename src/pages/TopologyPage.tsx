@@ -69,6 +69,46 @@ const distanceToSegment = (c: TopologyPoint, p: TopologyPoint, q: TopologyPoint)
   return Math.hypot(c.x - (p.x + t * dx), c.y - (p.y + t * dy));
 };
 
+/** Gap between the parallel lines of an EtherChannel */
+const MEMBER_SPACING = 4;
+
+/** The same path shifted sideways by d pixels (mitred at the bends), for parallel EtherChannel lines. */
+const offsetPath = (path: TopologyPoint[], d: number): TopologyPoint[] => {
+  if (d === 0) return path;
+  const normal = (p: TopologyPoint, q: TopologyPoint) => {
+    const length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    return { x: -(q.y - p.y) / length, y: (q.x - p.x) / length };
+  };
+  return path.map((point, i) => {
+    const before = i > 0 ? normal(path[i - 1], point) : null;
+    const after = i < path.length - 1 ? normal(point, path[i + 1]) : null;
+    const n0 = before ?? after!;
+    const n1 = after ?? before!;
+    const sum = { x: n0.x + n1.x, y: n0.y + n1.y };
+    const length = Math.hypot(sum.x, sum.y);
+    if (length < 1e-6) return { x: point.x + n0.x * d, y: point.y + n0.y * d };
+    const n = { x: sum.x / length, y: sum.y / length };
+    const scale = d / Math.max(0.3, n.x * n0.x + n.y * n0.y);
+    return { x: point.x + n.x * scale, y: point.y + n.y * scale };
+  });
+};
+
+/** Angle in degrees of the longest leg, for the EtherChannel ring drawn across it. */
+const longestLegAngle = (path: TopologyPoint[]): number => {
+  let best = 0;
+  let bestLength = -1;
+  for (let i = 1; i < path.length; i++) {
+    const dx = path[i].x - path[i - 1].x;
+    const dy = path[i].y - path[i - 1].y;
+    const length = Math.hypot(dx, dy);
+    if (length > bestLength) {
+      bestLength = length;
+      best = (Math.atan2(dy, dx) * 180) / Math.PI;
+    }
+  }
+  return best;
+};
+
 /** Middle of the longest leg: where the speed badge and the cable popover go. */
 const longestLegMiddle = (path: TopologyPoint[]): TopologyPoint => {
   let best = { x: (path[0].x + path[path.length - 1].x) / 2, y: (path[0].y + path[path.length - 1].y) / 2 };
@@ -783,6 +823,7 @@ export const TopologyPage: React.FC = () => {
               const path = cablePath(a, b, link.route, bends);
               const pathPoints = path.map(p => `${p.x},${p.y}`).join(' ');
               const middle = longestLegMiddle(path);
+              const members = Math.max(1, link.members ?? 1);
               const baseWidth = link.linkType === 'fiber_40g' ? 3 : 2;
               // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48".
               // Measured from where the cable leaves the node box (160 x 70, see nodeCenter), not
@@ -806,29 +847,62 @@ export const TopologyPage: React.FC = () => {
                 // A short drop into the box after a bend may take the label further along (up to 60%)
                 const share = route.length > 2 ? 0.6 : 0.45;
                 const distance = i === 1 ? Math.min(exit + 18, length * share) : Math.min(exit + 18, exit + (length - exit) * share);
-                return { x: from.x + ux * distance, y: from.y + uy * distance };
+                // A cable heading left gets its label on the left of the point, clear of the node box
+                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5 };
               };
               const sourceLabel = portLabelAt(path);
               const targetLabel = portLabelAt([...path].reverse());
 
               return (
                 <g key={link.id}>
-                  <polyline
-                    points={pathPoints}
-                    fill="none"
-                    stroke={getLinkColor(link)}
-                    strokeWidth={isSelected ? baseWidth + 3 : baseWidth}
-                    strokeDasharray={isDegraded ? '5,5' : 'none'}
-                    strokeLinejoin="round"
-                    opacity={isSelected ? 1 : 0.7}
-                  />
+                  {members > 1 ? (
+                    <>
+                      {/* EtherChannel: one line per bundled cable, with a ring across them as on paper diagrams */}
+                      {Array.from({ length: members }, (_, k) => (
+                        <polyline
+                          key={k}
+                          points={offsetPath(path, (k - (members - 1) / 2) * MEMBER_SPACING)
+                            .map(p => `${p.x},${p.y}`)
+                            .join(' ')}
+                          fill="none"
+                          stroke={getLinkColor(link)}
+                          strokeWidth={isSelected ? 2 : 1.25}
+                          strokeDasharray={isDegraded ? '5,5' : 'none'}
+                          strokeLinejoin="miter"
+                          opacity={isSelected ? 1 : 0.8}
+                        />
+                      ))}
+                      <ellipse
+                        cx={middle.x}
+                        cy={middle.y}
+                        rx={5}
+                        ry={((members - 1) * MEMBER_SPACING) / 2 + 6}
+                        transform={`rotate(${longestLegAngle(path)} ${middle.x} ${middle.y})`}
+                        fill="none"
+                        stroke={getLinkColor(link)}
+                        strokeWidth={1.5}
+                      >
+                        <title>{`EtherChannel × ${members}`}</title>
+                      </ellipse>
+                    </>
+                  ) : (
+                    <polyline
+                      points={pathPoints}
+                      fill="none"
+                      stroke={getLinkColor(link)}
+                      strokeWidth={isSelected ? baseWidth + 3 : baseWidth}
+                      strokeDasharray={isDegraded ? '5,5' : 'none'}
+                      strokeLinejoin="round"
+                      opacity={isSelected ? 1 : 0.7}
+                    />
+                  )}
                   {/* Wide invisible hit area so cables are easy to click in edit mode */}
                   {editMode && canEdit && !linkDraft && (
                     <polyline
                       points={pathPoints}
                       fill="none"
                       stroke="transparent"
-                      strokeWidth={14}
+                      strokeWidth={14 + (members - 1) * MEMBER_SPACING}
                       style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
                       onMouseDown={e => {
                         e.stopPropagation();
@@ -869,17 +943,18 @@ export const TopologyPage: React.FC = () => {
                   {/* Speed Badge along link midpoint */}
                   <text
                     x={middle.x}
-                    y={middle.y - 5}
+                    y={members > 1 ? middle.y - ((members - 1) * MEMBER_SPACING) / 2 - 10 : middle.y - 5}
                     className="fill-slate-500 dark:fill-slate-400"
                     fontSize="9"
                     fontFamily="monospace"
                     textAnchor="middle"
                   >
-                    {link.speed}
+                    {members > 1 ? `${members} × ${link.speed}` : link.speed}
                   </text>
                   {link.sourcePort && (
                     <text
-                      x={sourceLabel.x + 6}
+                      x={sourceLabel.leftward ? sourceLabel.x - 6 : sourceLabel.x + 6}
+                      textAnchor={sourceLabel.leftward ? 'end' : 'start'}
                       dominantBaseline="middle"
                       y={sourceLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
@@ -892,7 +967,8 @@ export const TopologyPage: React.FC = () => {
                   )}
                   {link.targetPort && (
                     <text
-                      x={targetLabel.x + 6}
+                      x={targetLabel.leftward ? targetLabel.x - 6 : targetLabel.x + 6}
+                      textAnchor={targetLabel.leftward ? 'end' : 'start'}
                       dominantBaseline="middle"
                       y={targetLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
@@ -1015,6 +1091,26 @@ export const TopologyPage: React.FC = () => {
                     )}
                   </div>
                   <span className="px-1.5 text-[10px] text-slate-400">{t('linkBendHint')}</span>
+                  {/* EtherChannel / LACP: number of physical cables in this link */}
+                  <div className="flex items-center gap-1 px-1 border-b border-slate-100 dark:border-slate-800 pb-1">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">{t('linkMembers')}</span>
+                    <button
+                      onClick={() => updateTopologyLink(link.id, { members: Math.max(1, (link.members ?? 1) - 1) })}
+                      disabled={(link.members ?? 1) <= 1}
+                      className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 font-bold disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <span className="w-5 text-center font-mono font-semibold">{link.members ?? 1}</span>
+                    <button
+                      onClick={() => updateTopologyLink(link.id, { members: Math.min(8, (link.members ?? 1) + 1) })}
+                      disabled={(link.members ?? 1) >= 8}
+                      className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 font-bold disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                    <span className="text-[10px] text-slate-400">{t('linkMembersHint')}</span>
+                  </div>
                   <div className="flex items-center gap-0.5">
                   {cableTypes.map(c => (
                     <button

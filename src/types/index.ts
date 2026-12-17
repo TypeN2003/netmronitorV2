@@ -339,6 +339,8 @@ export interface TopologyLink {
   route?: TopologyLinkRoute;
   /** Bend points between the two ends, in canvas pixels */
   points?: TopologyPoint[];
+  /** Physical cables bundled into the link (EtherChannel / LACP); 1 = a single cable */
+  members?: number;
 }
 
 export type TopologyLinkRoute = 'straight' | 'hv' | 'vh';

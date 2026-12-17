@@ -386,9 +386,11 @@ model TopologyLink {
   // true when the poller created it from LLDP/CDP rather than a human drawing it
   discovered Boolean @default(false)
   // How the cable is drawn (ทก. 2.3.4.1): straight | hv (horizontal first, right-angle bends) | vh (vertical first)
-  route  String @default("straight")
+  route  String? // null = straight (older cables have no value)
   // Bend points between the two ends, [{ x, y }] in canvas pixels; null = none
   points Json?
+  // Physical cables bundled into this link (EtherChannel / LACP), drawn as parallel lines with a ring
+  members Int?
 
   @@index([source])
   @@index([target])
