@@ -79,9 +79,8 @@ export const StatisticsPage: React.FC = () => {
     .slice(0, 8)
     .map(v => ({ name: `VLAN ${v.id}`, fullName: v.name, traffic: v.trafficRateMbps }));
 
-  // Busiest single poll, not the busiest bucket average (see telemetry.ts)
-  const peakIn = traffic.reduce((max, p) => Math.max(max, p.inboundPeak ?? p.inbound), 0);
-  const peakOut = traffic.reduce((max, p) => Math.max(max, p.outboundPeak ?? p.outbound), 0);
+  const peakIn = traffic.reduce((max, p) => Math.max(max, p.inbound), 0);
+  const peakOut = traffic.reduce((max, p) => Math.max(max, p.outbound), 0);
   const peakCpu = resource.reduce((max, p) => Math.max(max, p.cpu), 0);
 
   const emptyState = (
@@ -206,28 +205,6 @@ export const StatisticsPage: React.FC = () => {
                     strokeWidth={2}
                     fillOpacity={1}
                     fill="url(#statOut)"
-                  />
-                  <Area
-                    type="monotone"
-                    name={t('inboundPeakSeries')}
-                    dataKey="inboundPeak"
-                    stroke="#06b6d4"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 3"
-                    fill="none"
-                    dot={false}
-                    activeDot={false}
-                  />
-                  <Area
-                    type="monotone"
-                    name={t('outboundPeakSeries')}
-                    dataKey="outboundPeak"
-                    stroke="#3b82f6"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 3"
-                    fill="none"
-                    dot={false}
-                    activeDot={false}
                   />
                 </AreaChart>
               </ResponsiveContainer>
