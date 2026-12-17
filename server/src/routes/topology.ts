@@ -36,6 +36,14 @@ const NODE_TYPES = [
 /** Interface name at one end of a link, e.g. Gi1/0/48. Blank clears it. */
 const portName = z.string().trim().max(60).optional();
 
+/** How a cable is drawn: straight line, or right-angle bends going horizontal / vertical first. */
+const LINK_ROUTES = ['straight', 'hv', 'vh'] as const;
+/** Bend points the cable passes through, in canvas pixels. */
+const linkPoints = z
+  .array(z.object({ x: z.number().finite().min(0).max(20000), y: z.number().finite().min(0).max(20000) }))
+  .max(20)
+  .optional();
+
 topologyRouter.get(
   '/',
   asyncHandler(async (_req, res) => {
@@ -244,7 +252,13 @@ topologyRouter.patch(
   canEdit,
   asyncHandler(async (req, res) => {
     const input = z
-      .object({ linkType: z.enum(LINK_TYPES).optional(), sourcePort: portName, targetPort: portName })
+      .object({
+        linkType: z.enum(LINK_TYPES).optional(),
+        sourcePort: portName,
+        targetPort: portName,
+        route: z.enum(LINK_ROUTES).optional(),
+        points: linkPoints,
+      })
       .parse(req.body);
     const existing = await prisma.topologyLink.findUnique({ where: { id: req.params.id } });
     if (!existing) throw new HttpError(404, 'Link not found', 'NOT_FOUND');
@@ -257,6 +271,8 @@ topologyRouter.patch(
         ...(input.targetPort !== undefined ? { targetPort: input.targetPort || null } : {}),
         // Once a human edits the ports, the poller stops overwriting them
         ...(input.sourcePort !== undefined || input.targetPort !== undefined ? { discovered: false } : {}),
+        ...(input.route ? { route: input.route } : {}),
+        ...(input.points !== undefined ? { points: input.points.map(({ x, y }) => ({ x: Math.round(x), y: Math.round(y) })) } : {}),
       },
     });
     res.json(serializeTopologyLink(link));

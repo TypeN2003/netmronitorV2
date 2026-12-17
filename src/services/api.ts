@@ -450,7 +450,13 @@ export const api = {
     ) => request<TopologyLink>('/topology/links', { method: 'POST', body: { source, target, linkType, ...ports } }),
     updateLink: (
       id: string,
-      input: { linkType?: TopologyLink['linkType']; sourcePort?: string; targetPort?: string }
+      input: {
+      linkType?: TopologyLink['linkType'];
+      sourcePort?: string;
+      targetPort?: string;
+      route?: TopologyLink['route'];
+      points?: TopologyLink['points'];
+    }
     ) => request<TopologyLink>(`/topology/links/${id}`, { method: 'PATCH', body: input }),
     removeLink: (id: string) => request<{ success: true }>(`/topology/links/${id}`, { method: 'DELETE' }),
   },

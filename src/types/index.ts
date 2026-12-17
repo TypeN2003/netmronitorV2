@@ -335,6 +335,16 @@ export interface TopologyLink {
   targetPort?: string;
   /** True when the ports were learned over LLDP/CDP rather than typed in. */
   discovered?: boolean;
+  /** straight line, or right-angle bends going horizontal (hv) / vertical (vh) first */
+  route?: TopologyLinkRoute;
+  /** Bend points between the two ends, in canvas pixels */
+  points?: TopologyPoint[];
+}
+
+export type TopologyLinkRoute = 'straight' | 'hv' | 'vh';
+export interface TopologyPoint {
+  x: number;
+  y: number;
 }
 
 export interface AlertNote {

@@ -175,7 +175,13 @@ interface NetworkDataContextType {
   ) => Promise<boolean>;
   updateTopologyLink: (
     linkId: string,
-    input: { linkType?: TopologyLink['linkType']; sourcePort?: string; targetPort?: string }
+    input: {
+    linkType?: TopologyLink['linkType'];
+    sourcePort?: string;
+    targetPort?: string;
+    route?: TopologyLink['route'];
+    points?: TopologyLink['points'];
+  }
   ) => Promise<ActionResult>;
   deleteTopologyLink: (linkId: string) => Promise<ActionResult>;
   saveTopologyLayout: () => Promise<ActionResult>;

@@ -381,6 +381,8 @@ export const serializeTopologyLink = (link: TopologyLink) => ({
   sourcePort: link.sourcePort ?? undefined,
   targetPort: link.targetPort ?? undefined,
   discovered: link.discovered,
+  route: link.route,
+  points: Array.isArray(link.points) ? (link.points as Array<{ x: number; y: number }>) : [],
 });
 
 export const serializeAlert = (alert: Alert & { notes?: AlertNote[] }) => ({
