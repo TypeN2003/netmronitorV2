@@ -252,8 +252,30 @@ devicesRouter.post(
           addNode: z.boolean().optional(),
         })
         .optional(),
+      // Network discovery: reuse the SNMP credentials of the registered device that found it,
+      // so they never have to travel to the browser and back
+      copySnmpFromDeviceId: z.string().optional(),
     });
-    const input = schema.parse(req.body);
+    const parsed = schema.parse(req.body);
+    const { copySnmpFromDeviceId, ...rest } = parsed;
+    let input = rest;
+    if (copySnmpFromDeviceId) {
+      const source = await prisma.device.findUnique({ where: { id: copySnmpFromDeviceId } });
+      if (!source) throw new HttpError(404, 'Device to copy SNMP settings from not found', 'NOT_FOUND');
+      input = {
+        ...rest,
+        snmpVersion: source.snmpVersion === '3' ? '3' : '2c',
+        snmpPort: source.snmpPort,
+        snmpCommunity: source.snmpCommunity,
+        snmpV3User: source.snmpV3User ?? undefined,
+        snmpV3SecurityLevel: (source.snmpV3SecurityLevel ?? undefined) as typeof rest.snmpV3SecurityLevel,
+        snmpV3AuthProtocol: (source.snmpV3AuthProtocol ?? undefined) as typeof rest.snmpV3AuthProtocol,
+        snmpV3AuthKey: source.snmpV3AuthKey ?? undefined,
+        snmpV3PrivProtocol: (source.snmpV3PrivProtocol ?? undefined) as typeof rest.snmpV3PrivProtocol,
+        snmpV3PrivKey: source.snmpV3PrivKey ?? undefined,
+        snmpV3Context: source.snmpV3Context ?? undefined,
+      };
+    }
     assertSnmpUsable(input);
 
     if (await prisma.device.findFirst({ where: { name: input.name } })) {

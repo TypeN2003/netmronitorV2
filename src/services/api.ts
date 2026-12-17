@@ -189,6 +189,28 @@ export interface DeviceStatusResponse {
 }
 
 /** Fields accepted when registering or editing a device. */
+/** A device found by network discovery (POST /api/topology/discover) that is not registered yet. */
+export interface DiscoveredDevice {
+  ip: string;
+  name: string;
+  status: 'reachable' | 'unreachable' | 'no_ip';
+  depth: number;
+  vendor: string;
+  model: string;
+  sysDescr: string;
+  suggestedType: DeviceType;
+  credentialsFromDeviceId: string;
+  credentialsFromName: string;
+  links: Array<{ fromName: string; fromIp: string; localPort: string; remotePort: string }>;
+  error?: string;
+}
+
+export interface DiscoveryResult {
+  scanned: number;
+  durationMs: number;
+  devices: DiscoveredDevice[];
+}
+
 export interface DeviceInput {
   name: string;
   ip: string;
@@ -371,7 +393,8 @@ export const api = {
     get: (id: string) => request<NetworkDevice>(`/devices/${id}`),
     /** Last cycle's ICMP + SNMP result. Any role; never triggers a poll. */
     status: (id: string) => request<DeviceStatusResponse>(`/devices/${id}/status`),
-    create: (input: DeviceInput & { topology?: TopologyPlacement }) =>
+    /** copySnmpFromDeviceId: reuse a registered device's SNMP credentials (network discovery). */
+    create: (input: DeviceInput & { topology?: TopologyPlacement; copySnmpFromDeviceId?: string }) =>
       request<NetworkDevice>('/devices', { method: 'POST', body: input }),
     update: (id: string, input: Partial<DeviceInput>) =>
       request<NetworkDevice>(`/devices/${id}`, { method: 'PATCH', body: input }),
@@ -442,6 +465,9 @@ export const api = {
       request<{ nodes: TopologyNode[] }>('/topology/layout', { method: 'PUT', body: { nodes } }),
     /** Every node into its layer row, centred, children under their parent */
     autoLayout: () => request<{ nodes: TopologyNode[] }>('/topology/auto-layout', { method: 'POST' }),
+    /** Follow LLDP/CDP neighbours out from the registered devices; registers nothing. */
+    discover: (input: { maxDepth?: number; seedDeviceIds?: string[] }) =>
+      request<DiscoveryResult>('/topology/discover', { method: 'POST', body: input }),
     addLink: (
       source: string,
       target: string,

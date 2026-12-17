@@ -15,6 +15,7 @@ import { LINK_SPEED_LABEL, LINK_TYPES, layoutTiers, withInternetBandShift } from
 import { INTERNET_NODE_ID, switchInternetCheckOff } from '../services/internet-check.js';
 import { events } from '../services/events.js';
 import { nowTimestamp } from '../utils/time.js';
+import { discoverNetwork, DiscoveryBusyError } from '../services/discovery.js';
 
 export const topologyRouter = Router();
 
@@ -33,8 +34,8 @@ const NODE_TYPES = [
   'server',
 ] as const;
 
-/** Interface name at one end of a link, e.g. Gi1/0/48. Blank clears it. */
-const portName = z.string().trim().max(60).optional();
+/** Interface name at one end of a link, e.g. Gi1/0/48, or an EtherChannel's members "Gi3/41,Gi3/43". Blank clears it. */
+const portName = z.string().trim().max(200).optional();
 
 /** How a cable is drawn: straight line, or right-angle bends going horizontal / vertical first. */
 const LINK_ROUTES = ['straight', 'hv', 'vh'] as const;
@@ -193,6 +194,34 @@ topologyRouter.delete(
       await prisma.topologyNode.delete({ where: { id: node.id } });
     });
     res.json({ success: true });
+  })
+);
+
+// ---------------------------------------------------------------- discovery
+
+/**
+ * POST /api/topology/discover
+ *
+ * Follows LLDP/CDP neighbours out from the registered devices (SNMP reads only) and
+ * returns the devices that are not registered yet, with the cables they were seen on.
+ * Registers nothing: the page lets a person pick which ones to add.
+ */
+topologyRouter.post(
+  '/discover',
+  canEdit,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const input = z
+      .object({
+        seedDeviceIds: z.array(z.string()).max(200).optional(),
+        maxDepth: z.number().int().min(1).max(5).optional(),
+      })
+      .parse(req.body ?? {});
+    try {
+      res.json(await discoverNetwork({ ...input, author: authorOf(req.user!) }));
+    } catch (error) {
+      if (error instanceof DiscoveryBusyError) throw new HttpError(409, error.message, 'DISCOVERY_RUNNING');
+      throw error;
+    }
   })
 );
 

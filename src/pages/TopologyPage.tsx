@@ -4,6 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
+import { DiscoveryModal } from '../components/topology/DiscoveryModal';
 import {
   GitFork,
   Cloud,
@@ -22,6 +23,7 @@ import {
   Search,
   Move,
   Link as LinkIcon,
+  Radar,
   ChevronDown,
   ChevronUp,
   X,
@@ -124,8 +126,29 @@ const longestLegMiddle = (path: TopologyPoint[]): TopologyPoint => {
 };
 
 /** "TenGigabitEthernet1/0/1" -> "Te1/0/1", the way Cisco prints it in show commands. */
+/**
+ * EtherChannel member ports as one label: "Gi3/41,Gi3/43,Gi3/45,Gi3/47" -> "Gi3/41,43,45,47",
+ * and a run of neighbours "Te1/1/1,Te1/1/2,Te1/1/3,Te1/1/4" -> "Te1/1/1-4".
+ */
+const shortMemberList = (ports: string[]): string => {
+  const parts = ports.map(p => p.match(/^(.*?)(\d+)$/));
+  const prefix = parts[0]?.[1];
+  if (!prefix || parts.some(m => !m || m[1] !== prefix)) return ports.join(',');
+  const numbers = parts.map(m => Number(m![2])).sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let i = 0; i < numbers.length; i++) {
+    let j = i;
+    while (j + 1 < numbers.length && numbers[j + 1] === numbers[j] + 1) j++;
+    runs.push(j > i ? `${numbers[i]}-${numbers[j]}` : String(numbers[i]));
+    i = j;
+  }
+  return prefix + runs.join(',');
+};
+
 const shortIfName = (name: string): string =>
-  name
+  name.includes(',')
+    ? shortMemberList(name.split(',').map(part => shortIfName(part.trim())))
+    : name
     .replace(/^HundredGig(abit)?E(thernet)?/i, 'Hu')
     .replace(/^FortyGig(abit)?E(thernet)?/i, 'Fo')
     .replace(/^TwentyFiveGig(abit)?E(thernet)?/i, 'Twe')
@@ -220,6 +243,8 @@ export const TopologyPage: React.FC = () => {
   // A node mirrors the status of the inventory device with the same management IP
   const nodeStatus = (node: TopologyNode) => devices.find(d => d.ip === node.ip)?.status ?? node.status;
   const [showAddModal, setShowAddModal] = useState(false);
+  // Network discovery over LLDP/CDP (finds devices that are not registered yet)
+  const [showDiscovery, setShowDiscovery] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
 
   // Dragging state
@@ -679,6 +704,14 @@ export const TopologyPage: React.FC = () => {
           {/* Edit Mode Toggle (Admin & Engineer Only) */}
           {canEdit && (
             <>
+              <button
+                onClick={() => setShowDiscovery(true)}
+                title={t('discoverHint')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500"
+              >
+                <Radar className="w-3.5 h-3.5" />
+                <span>{t('discoverButton')}</span>
+              </button>
               <button
                 onClick={toggleEditMode}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
@@ -1299,6 +1332,13 @@ export const TopologyPage: React.FC = () => {
         </div>
         );
       })()}
+
+      {showDiscovery && (
+        <DiscoveryModal
+          onClose={() => setShowDiscovery(false)}
+          onAdded={count => showLinkNotice(true, t('discoverAdded').replace('{n}', String(count)))}
+        />
+      )}
 
       {/* Modal: Add Node */}
       {showAddModal && (
