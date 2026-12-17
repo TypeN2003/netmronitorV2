@@ -10,7 +10,7 @@ import { writeLog, writeLogs, pruneLogs, type LogInput } from './logs.js';
 import { ALERT_CATEGORY, autoResolveAlerts, raiseAlert } from './alerts.js';
 import { syncDiscoveredLinks, type ResolvedNeighbor } from './topology.js';
 import { pollAccessPoints } from './ap-poller.js';
-import { applyVlanRules } from './vlan-placement.js';
+import { persistDiscoveredVlans, vlanRowResolver } from './vlan-owners.js';
 import { ping, type PingResult } from '../utils/ping.js';
 import { probeInternet, applyInternetResult } from './internet-check.js';
 
@@ -147,9 +147,11 @@ const persistPorts = async (
   let trafficOut = 0;
   let portsUp = 0;
 
-  const vlanNameById = new Map(
-    (await prisma.vlan.findMany({ select: { id: true, name: true } })).map(v => [v.id, v.name])
-  );
+  // VLAN numbers repeat across buildings: this device's own row wins, then any row with the number
+  const vlanNameById = new Map<number, string>();
+  for (const v of await prisma.vlan.findMany({ select: { vlanId: true, deviceId: true, name: true } })) {
+    if (!vlanNameById.has(v.vlanId) || v.deviceId === device.id) vlanNameById.set(v.vlanId, v.name);
+  }
 
   const operations: Prisma.PrismaPromise<unknown>[] = [];
   const rates: PortRate[] = [];
@@ -245,26 +247,6 @@ const resolveNeighbors = async (
   });
 };
 
-/** Add VLANs the collector found on a device, without touching ones a human created. */
-const persistDiscoveredVlans = async (vlans: Array<{ id: number; name: string }>): Promise<void> => {
-  if (vlans.length === 0) return;
-  const existing = new Set((await prisma.vlan.findMany({ select: { id: true } })).map(v => v.id));
-  const fresh = vlans.filter(v => !existing.has(v.id));
-  if (fresh.length === 0) return;
-
-  await prisma.vlan.createMany({
-    data: fresh.map(vlan => ({
-      id: vlan.id,
-      name: vlan.name,
-      description: 'Discovered over SNMP',
-      discovered: true,
-      status: 'active',
-    })),
-  });
-  // New VLANs go straight into their building / floor / room if a rule knows them
-  await applyVlanRules();
-};
-
 /** Recompute the per-VLAN rollups the VLAN page shows, from the live port rows. */
 const refreshVlanRollups = async (settings: Settings): Promise<void> => {
   // Ports of a device that did not answer SNMP this cycle keep their last-read status
@@ -281,35 +263,57 @@ const refreshVlanRollups = async (settings: Settings): Promise<void> => {
         ],
       },
     },
-    select: { vlan: true, status: true, fault: true, inTrafficMbps: true, outTrafficMbps: true },
+    select: { deviceId: true, vlan: true, status: true, fault: true, inTrafficMbps: true, outTrafficMbps: true },
   });
 
-  const stats = new Map<number, { active: number; traffic: number }>();
-  for (const port of ports) {
-    const entry = stats.get(port.vlan) ?? { active: 0, traffic: 0 };
-    if (hadLink(port)) entry.active += 1;
-    entry.traffic += port.inTrafficMbps + port.outTrafficMbps;
-    stats.set(port.vlan, entry);
+  const vlans = await prisma.vlan.findMany({
+    select: { id: true, vlanId: true, deviceId: true, name: true, subnet: true, device: { select: { name: true } } },
+  });
+  // A VLAN number is a different network on each gateway switch: every port counts toward
+  // the row its own switch routes through (vlan-owners.ts)
+  const rowFor = await vlanRowResolver(vlans);
+
+  // Which switches carry each row, offline ones included (the VLAN page lists them)
+  const members = new Map<string, Set<string>>();
+  for (const port of await prisma.port.findMany({ select: { deviceId: true, vlan: true } })) {
+    const rowId = rowFor(port.deviceId, port.vlan);
+    if (!rowId) continue;
+    if (!members.has(rowId)) members.set(rowId, new Set());
+    members.get(rowId)!.add(port.deviceId);
   }
 
-  const vlans = await prisma.vlan.findMany({ select: { id: true, name: true, subnet: true } });
+  const stats = new Map<string, { active: number; traffic: number }>();
+  for (const port of ports) {
+    const rowId = rowFor(port.deviceId, port.vlan);
+    if (!rowId) continue;
+    const entry = stats.get(rowId) ?? { active: 0, traffic: 0 };
+    if (hadLink(port)) entry.active += 1;
+    entry.traffic += port.inTrafficMbps + port.outTrafficMbps;
+    stats.set(rowId, entry);
+  }
 
   // ทก. 2.3.11.1.4: VLAN traffic over the limit. 0 disables the check.
   const limit = settings.vlanTrafficThresholdMbps;
   for (const vlan of vlans) {
     const traffic = Math.round((stats.get(vlan.id)?.traffic ?? 0) * 100) / 100;
-    const deviceName = `VLAN ${vlan.id} (${vlan.name})`;
+    const where = vlan.device ? ` @ ${vlan.device.name}` : '';
+    const deviceName = `VLAN ${vlan.vlanId} (${vlan.name})${where}`;
     if (limit > 0 && traffic > limit) {
       await raiseAlert({
         deviceName,
         deviceIp: vlan.subnet,
         severity: traffic > limit * 1.5 ? 'critical' : 'warning',
         category: ALERT_CATEGORY.traffic,
-        message: `VLAN ${vlan.id} carries ${traffic} Mbps, over the ${limit} Mbps threshold.`,
-        messageTh: `ทราฟฟิกใน VLAN ${vlan.id} อยู่ที่ ${traffic} Mbps เกินเกณฑ์ ${limit} Mbps`,
+        message: `VLAN ${vlan.vlanId}${where} carries ${traffic} Mbps, over the ${limit} Mbps threshold.`,
+        messageTh: `ทราฟฟิกใน VLAN ${vlan.vlanId}${where} อยู่ที่ ${traffic} Mbps เกินเกณฑ์ ${limit} Mbps`,
       });
     } else {
       await autoResolveAlerts(deviceName, ALERT_CATEGORY.traffic, `Back under the VLAN threshold (${traffic} Mbps)`);
+      // An alert opened before this row had a gateway switch carries the name without "@ switch"
+      // (unless a no-gateway row with the same number still uses that name)
+      if (where && !vlans.some(o => o.vlanId === vlan.vlanId && !o.deviceId)) {
+        await autoResolveAlerts(`VLAN ${vlan.vlanId} (${vlan.name})`, ALERT_CATEGORY.traffic, `Back under the VLAN threshold (${traffic} Mbps)`);
+      }
     }
   }
 
@@ -321,6 +325,7 @@ const refreshVlanRollups = async (settings: Settings): Promise<void> => {
         data: {
           activePorts: entry.active,
           trafficRateMbps: Math.round(entry.traffic * 100) / 100,
+          memberDeviceIds: [...(members.get(vlan.id) ?? [])].sort(),
         },
       });
     })
@@ -652,7 +657,7 @@ const applyResult = async (
   }
 
   const existingPorts = await prisma.port.findMany({ where: { deviceId: device.id } });
-  await persistDiscoveredVlans(result.vlans);
+  await persistDiscoveredVlans(device, result.vlans, result.svis);
 
   const neighbors = await resolveNeighbors(result.neighbors);
   const neighborByIf = new Map(

@@ -269,6 +269,7 @@ export interface VlanRuleInput {
   vlanTo?: number | null;
   subnetPrefix?: string;
   nameContains?: string;
+  gatewayDeviceId?: string | null;
   floorId?: string | null;
   room?: string;
   purpose?: VlanPurpose | '';
@@ -403,7 +404,9 @@ export const api = {
   vlans: {
     list: () => request<VlanInfo[]>('/vlans'),
     create: (input: {
-      id: number;
+      vlanId: number;
+      /** gateway switch; null = not tied to one switch */
+      deviceId?: string | null;
       name: string;
       subnet?: string;
       gateway?: string;
@@ -412,10 +415,10 @@ export const api = {
       description?: string;
     } & VlanPlacementInput) => request<VlanInfo>('/vlans', { method: 'POST', body: input }),
     update: (
-      id: number,
+      id: string,
       input: Partial<Pick<VlanInfo, 'name' | 'subnet' | 'gateway' | 'description' | 'dhcpTotal' | 'dhcpUsed'>> &
         VlanPlacementInput & { useRules?: boolean }
-    ) => request<VlanInfo>(`/vlans/${id}`, { method: 'PATCH', body: input }),
+    ) => request<VlanInfo>(`/vlans/${encodeURIComponent(id)}`, { method: 'PATCH', body: input }),
     rules: () => request<VlanRule[]>('/vlans/rules'),
     createRule: (input: VlanRuleInput) =>
       request<{ rule: VlanRule; placed: number }>('/vlans/rules', { method: 'POST', body: input }),
@@ -423,7 +426,7 @@ export const api = {
       request<{ rule: VlanRule; placed: number }>(`/vlans/rules/${id}`, { method: 'PATCH', body: input }),
     removeRule: (id: string) => request<{ success: true }>(`/vlans/rules/${id}`, { method: 'DELETE' }),
     applyRules: () => request<{ placed: number }>('/vlans/rules/apply', { method: 'POST' }),
-    remove: (id: number) => request<{ success: true }>(`/vlans/${id}`, { method: 'DELETE' }),
+    remove: (id: string) => request<{ success: true }>(`/vlans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
 
   topology: {

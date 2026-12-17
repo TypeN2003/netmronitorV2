@@ -77,7 +77,12 @@ export const StatisticsPage: React.FC = () => {
     .filter(v => v.trafficRateMbps > 0)
     .sort((a, b) => b.trafficRateMbps - a.trafficRateMbps)
     .slice(0, 8)
-    .map(v => ({ name: `VLAN ${v.id}`, fullName: v.name, traffic: v.trafficRateMbps }));
+    .map(v => ({
+      // The same VLAN number can live on several buildings' switches: name the switch too
+      name: v.deviceName ? `VLAN ${v.vlanId} · ${v.deviceName}` : `VLAN ${v.vlanId}`,
+      fullName: v.name,
+      traffic: v.trafficRateMbps,
+    }));
 
   const peakIn = traffic.reduce((max, p) => Math.max(max, p.inbound), 0);
   const peakOut = traffic.reduce((max, p) => Math.max(max, p.outbound), 0);

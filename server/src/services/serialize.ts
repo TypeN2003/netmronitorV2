@@ -221,8 +221,13 @@ export const serializePort = (port: Port) => ({
   manualFaultAt: port.manualFaultAt ?? undefined,
 });
 
-export const serializeVlan = (vlan: Vlan) => ({
+export const serializeVlan = (vlan: Vlan & { device?: { name: string } | null }) => ({
   id: vlan.id,
+  vlanId: vlan.vlanId,
+  // The gateway switch (its SVI routes this VLAN); none = seen only at layer 2
+  deviceId: vlan.deviceId ?? undefined,
+  deviceName: vlan.device?.name ?? undefined,
+  memberDeviceIds: vlan.memberDeviceIds ?? [],
   name: vlan.name,
   subnet: vlan.subnet,
   gateway: vlan.gateway,
@@ -248,6 +253,7 @@ export const serializeVlanRule = (rule: VlanRule) => ({
   vlanTo: rule.vlanTo ?? undefined,
   subnetPrefix: rule.subnetPrefix,
   nameContains: rule.nameContains,
+  gatewayDeviceId: rule.gatewayDeviceId ?? undefined,
   floorId: rule.floorId ?? undefined,
   room: rule.room,
   purpose: rule.purpose,

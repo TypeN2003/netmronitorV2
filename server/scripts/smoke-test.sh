@@ -127,7 +127,9 @@ check "VLANs auto-created" "$(echo "$VLANS" | jq_py "str(len(d)>0).lower()")"
 check "VLAN names came from the switch" \
   "$(echo "$VLANS" | jq_py "str(any(v['name']=='VOICE-IP' for v in d)).lower()")"
 check "discovered VLANs marked as such" "$(echo "$VLANS" | jq_py "str(any(v['discovered'] for v in d)).lower()")"
-DEL=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$API/vlans/20" -H "$AUTH")
+# rows are keyed per gateway switch now: find VLAN 20's row id first
+VLAN20=$(echo "$VLANS" | jq_py "next(v['id'] for v in d if v['vlanId']==20)")
+DEL=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$API/vlans/$VLAN20" -H "$AUTH")
 check "deleting a discovered VLAN is refused with 400" "$([ "$DEL" = "400" ] && echo true || echo false)"
 
 echo "== 7. alerts raised by the collector =="

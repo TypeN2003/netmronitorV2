@@ -169,7 +169,15 @@ export interface PortInfo {
 }
 
 export interface VlanInfo {
-  id: number;
+  /** Row id. One row = one VLAN number on one gateway switch */
+  id: string;
+  /** The 802.1Q VLAN number; the same number can appear once per building's switch */
+  vlanId: number;
+  /** Gateway switch (its SVI routes this VLAN); absent = seen only at layer 2 */
+  deviceId?: string;
+  deviceName?: string;
+  /** Devices whose ports count toward this row: the gateway and the switches below it */
+  memberDeviceIds: string[];
   name: string;
   subnet: string;
   gateway: string;
@@ -202,6 +210,8 @@ export interface VlanRule {
   vlanTo?: number;
   subnetPrefix: string;
   nameContains: string;
+  /** Only VLANs routed by this switch */
+  gatewayDeviceId?: string;
   floorId?: string;
   room: string;
   /** '' = guess from the VLAN name */

@@ -145,11 +145,11 @@ interface NetworkDataContextType {
   setPortMonitored: (deviceId: string, portId: number, monitored: boolean) => Promise<ActionResult>;
   setPortManualFault: (deviceId: string, portId: number, manualFault: boolean, note?: string) => Promise<ActionResult>;
   addVlan: (vlan: Parameters<typeof api.vlans.create>[0]) => Promise<ActionResult>;
-  updateVlan: (id: number, input: Parameters<typeof api.vlans.update>[1]) => Promise<ActionResult>;
+  updateVlan: (id: string, input: Parameters<typeof api.vlans.update>[1]) => Promise<ActionResult>;
   saveVlanRule: (input: VlanRuleInput, id?: string) => Promise<ActionResult & { placed?: number }>;
   deleteVlanRule: (id: string) => Promise<ActionResult>;
   reapplyVlanRules: () => Promise<ActionResult & { placed?: number }>;
-  deleteVlan: (vlanId: number) => Promise<ActionResult>;
+  deleteVlan: (id: string) => Promise<ActionResult>;
 
   createFloor: (input: { building: string; name: string; sortOrder?: number; imageData?: string | null }) => Promise<ActionResult & { floor?: FloorPlan }>;
   updateFloor: (id: string, input: Partial<{ building: string; name: string; sortOrder: number; imageData: string | null }>) => Promise<ActionResult>;
@@ -675,7 +675,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const addVlan: NetworkDataContextType['addVlan'] = async vlan => {
     try {
       const created = await api.vlans.create(vlan);
-      setVlans(prev => [...prev, created].sort((a, b) => a.id - b.id));
+      setVlans(prev => [...prev, created].sort((a, b) => a.vlanId - b.vlanId));
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };
@@ -729,10 +729,10 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   };
 
-  const deleteVlan = async (vlanId: number): Promise<ActionResult> => {
+  const deleteVlan = async (id: string): Promise<ActionResult> => {
     try {
-      await api.vlans.remove(vlanId);
-      setVlans(prev => prev.filter(v => v.id !== vlanId));
+      await api.vlans.remove(id);
+      setVlans(prev => prev.filter(v => v.id !== id));
       return { success: true };
     } catch (error) {
       return { success: false, error: describe(error) };

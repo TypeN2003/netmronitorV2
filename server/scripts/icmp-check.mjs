@@ -227,7 +227,12 @@ try {
 
   // Short timeouts keep each cycle quick; thresholds at 100 so "ok" is not masked by the
   // fake switch's deliberately high CPU (thresholds are not what this script tests)
-  const st = await call('PATCH', '/settings', { token: admin, body: { pingTimeoutMs: 2500, cpuThreshold: 100, ramThreshold: 100 } });
+  const st = await call('PATCH', '/settings', {
+    token: admin,
+    // internetTargets "": the Internet Down check (ทก. 2.3.11) pings 1.1.1.1/8.8.8.8 in the same
+    // cycle; switch it off so the echo counts below see devices only
+    body: { pingTimeoutMs: 2500, cpuThreshold: 100, ramThreshold: 100, internetTargets: '' },
+  });
   ok(st.status === 200, 'settings: pingTimeoutMs 2500, cpu/ram threshold 100', st.status === 200 ? undefined : st.json);
 
   // ---------------------------------------------------------------- devices

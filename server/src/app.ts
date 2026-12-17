@@ -151,7 +151,7 @@ export const createApp = (): express.Express => {
       const operatorData = isOperator
         ? await Promise.all([
             prisma.port.findMany({ orderBy: [{ deviceId: 'asc' }, { portId: 'asc' }] }),
-            prisma.vlan.findMany({ orderBy: { id: 'asc' } }),
+            prisma.vlan.findMany({ orderBy: { vlanId: 'asc' }, include: { device: { select: { name: true } } } }),
             prisma.alert.findMany({
               include: { notes: { orderBy: { timestamp: 'asc' } } },
               orderBy: { timestamp: 'desc' },

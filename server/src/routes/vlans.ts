@@ -23,6 +23,22 @@ const assertFloor = async (floorId: string | null | undefined): Promise<void> =>
   }
 };
 
+/** The gateway switch's name rides along so the page can say which building's VLAN 305 it is */
+const withGateway = { device: { select: { name: true } } } as const;
+
+const findVlan = async (id: string) => {
+  const vlan = await prisma.vlan.findUnique({ where: { id }, include: withGateway });
+  if (!vlan) throw new HttpError(404, 'VLAN not found', 'NOT_FOUND');
+  return vlan;
+};
+
+const assertDevice = async (deviceId: string | null | undefined): Promise<void> => {
+  if (!deviceId) return;
+  if (!(await prisma.device.findUnique({ where: { id: deviceId }, select: { id: true } }))) {
+    throw new HttpError(404, 'Gateway switch not found', 'DEVICE_NOT_FOUND');
+  }
+};
+
 export const vlansRouter = Router();
 
 // VLAN page is hidden from Viewer (CLAUDE.md, section 2.3.6)
@@ -31,7 +47,7 @@ vlansRouter.use(requireAuth, requireOperator);
 vlansRouter.get(
   '/',
   asyncHandler(async (_req, res) => {
-    const vlans = await prisma.vlan.findMany({ orderBy: { id: 'asc' } });
+    const vlans = await prisma.vlan.findMany({ orderBy: { vlanId: 'asc' }, include: withGateway });
     res.json(vlans.map(serializeVlan));
   })
 );
@@ -46,19 +62,34 @@ const ruleSchema = z
     vlanTo: z.number().int().min(1).max(4094).nullable().optional(),
     subnetPrefix: z.string().trim().max(60).optional(),
     nameContains: z.string().trim().max(60).optional(),
+    gatewayDeviceId: z.string().nullable().optional(),
     floorId: z.string().nullable().optional(),
     room: z.string().trim().max(120).optional(),
     purpose: z.enum(['', ...VLAN_PURPOSES]).optional(),
   });
 
-const assertRuleUsable = (rule: { vlanFrom?: number | null; vlanTo?: number | null; subnetPrefix?: string; nameContains?: string }) => {
+const assertRuleUsable = (rule: {
+  vlanFrom?: number | null;
+  vlanTo?: number | null;
+  subnetPrefix?: string;
+  nameContains?: string;
+  gatewayDeviceId?: string | null;
+}) => {
   if (rule.vlanFrom != null && rule.vlanTo != null && rule.vlanFrom > rule.vlanTo) {
     throw new HttpError(400, 'The VLAN range starts after it ends', 'BAD_RANGE');
   }
   const hasCondition =
-    rule.vlanFrom != null || rule.vlanTo != null || Boolean(rule.subnetPrefix?.trim()) || Boolean(rule.nameContains?.trim());
+    rule.vlanFrom != null ||
+    rule.vlanTo != null ||
+    Boolean(rule.subnetPrefix?.trim()) ||
+    Boolean(rule.nameContains?.trim()) ||
+    Boolean(rule.gatewayDeviceId);
   if (!hasCondition) {
-    throw new HttpError(400, 'A rule needs at least one condition: a VLAN range, a subnet prefix or a name', 'NO_CONDITION');
+    throw new HttpError(
+      400,
+      'A rule needs at least one condition: a VLAN range, a subnet prefix, a name or a gateway switch',
+      'NO_CONDITION'
+    );
   }
 };
 
@@ -76,6 +107,7 @@ vlansRouter.post(
     const input = ruleSchema.parse(req.body);
     assertRuleUsable(input);
     await assertFloor(input.floorId);
+    await assertDevice(input.gatewayDeviceId);
     const now = nowTimestamp();
     const rule = await prisma.vlanRule.create({
       data: {
@@ -86,6 +118,7 @@ vlansRouter.post(
         vlanTo: input.vlanTo ?? null,
         subnetPrefix: input.subnetPrefix ?? '',
         nameContains: input.nameContains ?? '',
+        gatewayDeviceId: input.gatewayDeviceId ?? null,
         floorId: input.floorId ?? null,
         room: input.room ?? '',
         purpose: input.purpose ?? '',
@@ -114,6 +147,7 @@ vlansRouter.patch(
     const merged = { ...existing, ...input };
     assertRuleUsable(merged);
     await assertFloor(input.floorId);
+    await assertDevice(input.gatewayDeviceId);
     const rule = await prisma.vlanRule.update({
       where: { id: existing.id },
       data: { ...input, updatedAt: nowTimestamp() },
@@ -169,7 +203,11 @@ vlansRouter.post(
   '/',
   asyncHandler(async (req: AuthedRequest, res) => {
     const schema = z.object({
-      id: z.number().int().min(1).max(4094),
+      vlanId: z.number().int().min(1).max(4094).optional(),
+      // older clients and test scripts send the VLAN number as `id`
+      id: z.number().int().min(1).max(4094).optional(),
+      // the gateway switch; none = not tied to one building's switch
+      deviceId: z.string().nullable().optional(),
       name: z.string().trim().min(1).max(120),
       subnet: z.string().trim().max(60).optional(),
       gateway: z.string().trim().max(60).optional(),
@@ -179,18 +217,30 @@ vlansRouter.post(
       status: z.enum(['active', 'degraded']).optional(),
       ...placementSchema,
     });
-    const input = schema.parse(req.body);
+    const { id: legacyId, vlanId: givenId, deviceId: givenDevice, ...input } = schema.parse(req.body);
+    const vlanId = givenId ?? legacyId;
+    if (vlanId === undefined) throw new HttpError(400, 'VLAN number is required', 'BAD_ID');
+    const deviceId = givenDevice ?? null;
     await assertFloor(input.floorId);
+    await assertDevice(deviceId);
     // Any placement given here is a person's decision; none means "let the rules decide"
     const manual = input.floorId !== undefined || input.room !== undefined || input.purpose !== undefined;
 
-    if (await prisma.vlan.findUnique({ where: { id: input.id } })) {
-      throw new HttpError(409, `VLAN ${input.id} already exists`, 'VLAN_EXISTS');
+    // One row per VLAN number per gateway switch (isSet:false: a missing field is not `null` on MongoDB)
+    const duplicate = await prisma.vlan.findFirst({
+      where: deviceId
+        ? { vlanId, deviceId }
+        : { vlanId, OR: [{ deviceId: null }, { deviceId: { isSet: false } }] },
+    });
+    if (duplicate) {
+      throw new HttpError(409, `VLAN ${vlanId} already exists on that switch`, 'VLAN_EXISTS');
     }
 
     const vlan = await prisma.vlan.create({
       data: {
-        id: input.id,
+        id: uid('vlan'),
+        vlanId,
+        deviceId,
         name: input.name,
         subnet: input.subnet ?? '',
         gateway: input.gateway ?? '',
@@ -201,7 +251,7 @@ vlansRouter.post(
         discovered: false,
         floorId: input.floorId ?? null,
         room: input.room ?? '',
-        purpose: input.purpose ?? guessPurpose(input.id, input.name),
+        purpose: input.purpose ?? guessPurpose(vlanId, input.name),
         assignedBy: manual ? 'manual' : 'auto',
       },
     });
@@ -212,10 +262,10 @@ vlansRouter.post(
       host: 'NetMonitor-Core',
       ip: input.gateway ?? '',
       tag: '%VLAN-6-DOCUMENTED',
-      message: `VLAN ${vlan.id} (${vlan.name}) documented by ${authorOf(req.user!)}`,
+      message: `VLAN ${vlan.vlanId} (${vlan.name}) documented by ${authorOf(req.user!)}`,
     });
 
-    res.status(201).json(serializeVlan((await prisma.vlan.findUnique({ where: { id: vlan.id } })) ?? vlan));
+    res.status(201).json(serializeVlan(await findVlan(vlan.id)));
   })
 );
 
@@ -236,11 +286,7 @@ vlansRouter.patch(
     });
     const { useRules, ...input } = schema.parse(req.body);
     await assertFloor(input.floorId);
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) throw new HttpError(400, 'VLAN id must be a number', 'BAD_ID');
-
-    const existing = await prisma.vlan.findUnique({ where: { id } });
-    if (!existing) throw new HttpError(404, 'VLAN not found', 'NOT_FOUND');
+    const { id } = await findVlan(req.params.id);
 
     const placedByHand = input.floorId !== undefined || input.room !== undefined || input.purpose !== undefined;
     await prisma.vlan.update({
@@ -251,19 +297,15 @@ vlansRouter.patch(
       },
     });
     if (useRules) await applyVlanRules();
-    const vlan = await prisma.vlan.findUniqueOrThrow({ where: { id } });
-    res.json(serializeVlan(vlan));
+    res.json(serializeVlan(await findVlan(id)));
   })
 );
 
 vlansRouter.delete(
   '/:id',
   asyncHandler(async (req: AuthedRequest, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) throw new HttpError(400, 'VLAN id must be a number', 'BAD_ID');
-
-    const vlan = await prisma.vlan.findUnique({ where: { id } });
-    if (!vlan) throw new HttpError(404, 'VLAN not found', 'NOT_FOUND');
+    const vlan = await findVlan(req.params.id);
+    const id = vlan.vlanId;
 
     // A discovered VLAN comes straight back on the next poll, so say so rather than
     // letting it look like the delete silently failed.
@@ -275,7 +317,7 @@ vlansRouter.delete(
       );
     }
 
-    await prisma.vlan.delete({ where: { id } });
+    await prisma.vlan.delete({ where: { id: vlan.id } });
     await writeLog({
       severity: 'Notice',
       host: 'NetMonitor-Core',
