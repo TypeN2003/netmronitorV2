@@ -98,9 +98,10 @@ export const DashboardPage: React.FC = () => {
   const apsUp = accessPoints.filter(a => a.status === 'online').length;
   const activeCriticalAlerts = alerts.filter(a => a.severity === 'critical' && a.status === 'active');
 
-  // Peaks across the window, for the chart legend
-  const peakInbound = trafficData.reduce((max, p) => Math.max(max, p.inbound), 0);
-  const peakOutbound = trafficData.reduce((max, p) => Math.max(max, p.outbound), 0);
+  // Peaks across the window, for the chart legend: the busiest single poll, not the
+  // busiest bucket average (older servers send no peak field, so fall back to the average)
+  const peakInbound = trafficData.reduce((max, p) => Math.max(max, p.inboundPeak ?? p.inbound), 0);
+  const peakOutbound = trafficData.reduce((max, p) => Math.max(max, p.outboundPeak ?? p.outbound), 0);
   const hasHistory = trafficData.length > 0;
   // Present only while the Internet check is on (Settings → Internet check targets)
   const internetNode = topologyNodes.find(n => n.id === 'node-internet');
@@ -312,8 +313,10 @@ export const DashboardPage: React.FC = () => {
                     color: '#f8fafc',
                   }}
                 />
-                <Area type="monotone" dataKey="inbound" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#colorIn)" />
-                <Area type="monotone" dataKey="outbound" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorOut)" />
+                <Area type="monotone" name={t('inbound')} dataKey="inbound" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#colorIn)" />
+                <Area type="monotone" name={t('outbound')} dataKey="outbound" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorOut)" />
+                <Area type="monotone" name={t('inboundPeakSeries')} dataKey="inboundPeak" stroke="#06b6d4" strokeWidth={1.5} strokeDasharray="4 3" fill="none" dot={false} activeDot={false} />
+                <Area type="monotone" name={t('outboundPeakSeries')} dataKey="outboundPeak" stroke="#3b82f6" strokeWidth={1.5} strokeDasharray="4 3" fill="none" dot={false} activeDot={false} />
               </AreaChart>
             </ResponsiveContainer>
             )}

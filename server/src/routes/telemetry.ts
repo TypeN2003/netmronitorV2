@@ -173,10 +173,16 @@ telemetryRouter.get(
       const instants = [...bucket.trafficByInstant.values()];
       const inbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.inbound, 0) / instants.length;
       const outbound = instants.length === 0 ? 0 : instants.reduce((s, i) => s + i.outbound, 0) / instants.length;
+      // Busiest single poll in the bucket. The average hides short bursts that the
+      // traffic alerts (which look at one poll) do see, so the graph shows both.
+      const inboundPeak = instants.reduce((m, i) => Math.max(m, i.inbound), 0);
+      const outboundPeak = instants.reduce((m, i) => Math.max(m, i.outbound), 0);
       return {
         time: label(bucket),
         inbound: Math.round(inbound * 10) / 10,
         outbound: Math.round(outbound * 10) / 10,
+        inboundPeak: Math.round(inboundPeak * 10) / 10,
+        outboundPeak: Math.round(outboundPeak * 10) / 10,
       };
     });
 

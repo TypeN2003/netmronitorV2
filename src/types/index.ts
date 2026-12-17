@@ -488,6 +488,9 @@ export interface TelemetryStatus {
 export interface TrafficPoint {
   time: string;
   inbound: number;
+  /** Busiest single poll in this bucket (inbound is the bucket average). */
+  inboundPeak?: number;
+  outboundPeak?: number;
   outbound: number;
 }
 
