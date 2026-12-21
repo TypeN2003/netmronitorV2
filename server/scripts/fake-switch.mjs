@@ -20,6 +20,15 @@
  *                GigabitEthernet0/1-2 uplinks. Serves the Cisco PoE table (milliwatts per
  *                port, indexed group.port = 1.1-1.48) so the PoE column can be tested.
  *                Fa0/1 and the uplink Gi0/1 share PoE key 1.1, like the real switch.
+ *   --bind       local address to answer on (default all), e.g. 127.0.0.12, so several fake
+ *                switches can share one port like real devices on different IPs
+ *   --neighbors  LLDP neighbours instead of --peer, ';'-separated
+ *                LOCALPORT=NAME[@MGMT-IP]:REMOTEPORT, e.g.
+ *                "TenGigabitEthernet1/1/1=Dist-1@127.0.0.12:Te1/1/1;TenGigabitEthernet1/1/2=Dist-1@127.0.0.12:Te1/1/2"
+ *                Each local port is brought up; the same neighbour on several ports is an
+ *                EtherChannel. The management IP is what lets discovery reach the neighbour.
+ *   --descr      sysDescr override (to look like another model)
+ *   --part       ENTITY-MIB model name override, e.g. WS-C3850-24T
  *   --svi        addressed SVIs ("interface Vlan305") that make this switch the gateway of
  *                those VLANs: ifName Vl<N> plus IP-MIB ipAddrTable. Two switches with the
  *                same VLAN on different subnets = two rows on the VLAN page.
@@ -57,11 +66,24 @@ const flapSeconds = Number(flag('flap', 0));
 const IS_2960 = flag('model', '') === '2960';
 const COPPER = Math.max(1, Number(flag('ports', IS_2960 ? 48 : 24)) || (IS_2960 ? 48 : 24));
 const UPLINKS = Math.max(0, Number(flag('uplinks', IS_2960 ? 2 : 4)));
+const bindAddress = flag('bind', undefined);
+/** --neighbors "LOCAL=NAME@IP:REMOTE;..." -> [{ local, name, ip, remotePort }] */
+const NEIGHBORS = flag('neighbors', '')
+  .split(';')
+  .map(entry => entry.trim())
+  .filter(Boolean)
+  .map(entry => {
+    const [local, rest = ''] = entry.split('=');
+    const match = rest.match(/^([^@:]+)(?:@([\d.]+))?:(.+)$/);
+    if (!match) throw new Error(`--neighbors: cannot read "${entry}"`);
+    return { local, name: match[1], ip: match[2] ?? null, remotePort: match[3] };
+  });
+const NEIGHBOR_LOCALS = new Set(NEIGHBORS.map(n => n.local));
 
 const O = snmp.ObjectType;
 const MA = snmp.MaxAccess;
 
-const agent = snmp.createAgent({ port, disableAuthorization: false }, (error) => {
+const agent = snmp.createAgent({ port, address: bindAddress, disableAuthorization: false }, (error) => {
   if (error) console.error('[fake-switch]', error);
 });
 
@@ -102,11 +124,12 @@ scalar(
   'sysDescr',
   '1.3.6.1.2.1.1.1',
   O.OctetString,
-  IS_2960
+  flag('descr', '') ||
+  (IS_2960
     ? 'Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11, ' +
         'RELEASE SOFTWARE (fc3), Copyright (c) 1986-2017 by Cisco Systems, Inc.'
     : 'Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.09.03a, ' +
-        'RELEASE SOFTWARE (fc1), Copyright (c) 1986-2023 by Cisco Systems, Inc.'
+        'RELEASE SOFTWARE (fc1), Copyright (c) 1986-2023 by Cisco Systems, Inc.')
 );
 // A Cisco enterprise sysObjectID (1.3.6.1.4.1.9.x), so the collector picks the Cisco MIBs
 scalar('sysObjectID', '1.3.6.1.2.1.1.2', O.OID, '1.3.6.1.4.1.9.1.2494');
@@ -142,9 +165,10 @@ const ACCESS_VLANS = [10, 11, 12, 13, 14, 15, 20];
 const describe = (i) => {
   if (i > COPPER) {
     const n = i - COPPER;
-    return IS_2960
-      ? { name: `GigabitEthernet0/${n}`, speedMbps: n === 1 ? 1000 : 0, up: n === 1, vlan: 1, uplink: true }
-      : { name: `TenGigabitEthernet1/1/${n}`, speedMbps: n === 1 ? 10000 : 0, up: n === 1, vlan: 1, uplink: true };
+    const name = IS_2960 ? `GigabitEthernet0/${n}` : `TenGigabitEthernet1/1/${n}`;
+    // With --neighbors the uplinks that have a neighbour are the connected ones
+    const up = NEIGHBORS.length > 0 ? NEIGHBOR_LOCALS.has(name) : n === 1;
+    return { name, speedMbps: up ? (IS_2960 ? 1000 : 10000) : 0, up, vlan: 1, uplink: true };
   }
   const up = !UNPLUGGED.has(i);
   return {
@@ -432,7 +456,7 @@ table(
   [
     IS_2960
       ? [1, 3, '15.0(2)SE11', 'FOC1652Z1QX', 'WS-C2960-48PST-L']
-      : [1, 3, '17.09.03a', 'FOC2448L0AB', `C9200L-${COPPER}T-${UPLINKS}X-E`],
+      : [1, 3, '17.09.03a', 'FOC2448L0AB', flag('part', '') || `C9200L-${COPPER}T-${UPLINKS}X-E`],
   ]
 );
 
@@ -482,7 +506,17 @@ if (IS_2960) {
 
 // ---------------------------------------------------------------- LLDP-MIB
 
-// lldpLocPortTable: local port number 1 is our uplink
+/** Who sits on which port: --neighbors, or the single --peer on the first uplink */
+const lldpLinks = (NEIGHBORS.length > 0
+  ? NEIGHBORS
+  : [{ local: uplink.name, name: peerName, ip: null, remotePort: peerPort }]
+).map(n => {
+  const local = ports.find(p => p.name === n.local);
+  if (!local) throw new Error(`--neighbors: no local port named ${n.local}`);
+  return { ...n, portNum: NEIGHBORS.length > 0 ? local.ifIndex : 1, localName: local.name };
+});
+
+// lldpLocPortTable: local port number 1 is our uplink (or the ifIndex with --neighbors)
 table(
   'lldpLocPortTable',
   '1.0.8802.1.1.2.1.3.7.1',
@@ -492,7 +526,7 @@ table(
     { number: 4, name: 'lldpLocPortDesc', type: O.OctetString },
   ],
   ['lldpLocPortNum'],
-  [[1, uplink.name, 'Uplink']]
+  lldpLinks.map(l => [l.portNum, l.localName, 'Uplink'])
 );
 
 // lldpRemTable, indexed by timeMark.localPortNum.remIndex
@@ -510,8 +544,29 @@ table(
   ],
   ['lldpRemTimeMark', 'lldpRemLocalPortNum', 'lldpRemIndex'],
   // subtype 5 = interfaceName
-  [[0, 1, 1, 5, peerPort, 'Uplink', `${peerName}.lab.local`]]
+  lldpLinks.map(l => [0, l.portNum, 1, 5, l.remotePort, 'Uplink', `${l.name}.lab.local`])
 );
+
+// lldpRemManAddrTable: the neighbour's management IPv4 lives in the index
+// (timeMark.localPortNum.remIndex.subtype(1).len(4).a.b.c.d), as on real switches
+const withIp = lldpLinks.filter(l => l.ip);
+if (withIp.length > 0) {
+  table(
+    'lldpRemManAddrTable',
+    '1.0.8802.1.1.2.1.4.2.1',
+    [
+      { number: 1, name: 'lldpRemManAddrSubtype', type: O.Integer },
+      { number: 2, name: 'lldpRemManAddr', type: O.OctetString },
+      { number: 3, name: 'lldpRemManAddrIfSubtype', type: O.Integer },
+      { number: 101, name: 'manTimeMark', type: O.TimeTicks },
+      { number: 102, name: 'manLocalPortNum', type: O.Integer },
+      { number: 103, name: 'manRemIndex', type: O.Integer },
+    ],
+    ['manTimeMark', 'manLocalPortNum', 'manRemIndex', 'lldpRemManAddrSubtype', 'lldpRemManAddr'],
+    // ifSubtype 2 = ifIndex
+    withIp.map(l => [1, Buffer.from(l.ip.split('.').map(Number)), 2, 0, l.portNum, 1])
+  );
+}
 
 // ---------------------------------------------------------------- link flapping
 
@@ -525,7 +580,9 @@ if (flapSeconds > 0) {
 }
 
 console.log(`[fake-switch] ${sysName} answering SNMP v2c on udp/${port}, community "${community}"${IS_2960 ? ' (WS-C2960-48PST-L, PoE)' : ''}`);
-console.log(`[fake-switch] LLDP: ${uplink.name} <-> ${peerName} ${peerPort}; temperature ${temperature}°C`);
+console.log(
+  `[fake-switch] LLDP: ${lldpLinks.map(l => `${l.localName} <-> ${l.name}${l.ip ? `@${l.ip}` : ''} ${l.remotePort}`).join(', ')}; temperature ${temperature}°C`
+);
 if (flapSeconds > 0) console.log(`[fake-switch] flapping ${uplink.name} every ${flapSeconds}s`);
 console.log(
   `[fake-switch] ${COPPER} copper + ${UPLINKS} SFP+ uplinks; port 8 failing CRC; unplugged: ${[...UNPLUGGED].filter(n => n <= COPPER).join(', ')}`

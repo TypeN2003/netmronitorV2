@@ -1,9 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
 import { useNetworkData } from '../context/NetworkDataContext';
 import { useAuth } from '../context/AuthContext';
+import { DiscoveryModal } from '../components/topology/DiscoveryModal';
 import {
   GitFork,
   Cloud,
@@ -22,6 +23,7 @@ import {
   Search,
   Move,
   Link as LinkIcon,
+  Radar,
   ChevronDown,
   ChevronUp,
   X,
@@ -30,11 +32,123 @@ import {
   Info,
   Network,
 } from 'lucide-react';
-import { TopologyNode, TopologyLink } from '../types';
+import { TopologyNode, TopologyLink, TopologyPoint } from '../types';
+
+/** Bend points snap to this grid so right-angle cables line up neatly. */
+const BEND_GRID = 10;
+const snap = (v: number) => Math.max(0, Math.round(v / BEND_GRID) * BEND_GRID);
+
+/**
+ * Corners of a cable on the canvas: from a through its bend points to b. With route 'hv' / 'vh'
+ * each leg turns one right angle, going horizontal / vertical first (ทก. 2.3.4.1).
+ */
+const cablePath = (
+  a: TopologyPoint,
+  b: TopologyPoint,
+  route: TopologyLink['route'],
+  points: TopologyPoint[] = []
+): TopologyPoint[] => {
+  const stops = [a, ...points, b];
+  if (!route || route === 'straight') return stops;
+  const out: TopologyPoint[] = [a];
+  for (let i = 1; i < stops.length; i++) {
+    const p = stops[i - 1];
+    const q = stops[i];
+    const corner = route === 'hv' ? { x: q.x, y: p.y } : { x: p.x, y: q.y };
+    const same = (u: TopologyPoint, v: TopologyPoint) => u.x === v.x && u.y === v.y;
+    if (!same(corner, p) && !same(corner, q)) out.push(corner);
+    out.push(q);
+  }
+  return out;
+};
+
+/** Distance from point c to the segment p-q. */
+const distanceToSegment = (c: TopologyPoint, p: TopologyPoint, q: TopologyPoint) => {
+  const dx = q.x - p.x;
+  const dy = q.y - p.y;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((c.x - p.x) * dx + (c.y - p.y) * dy) / len2));
+  return Math.hypot(c.x - (p.x + t * dx), c.y - (p.y + t * dy));
+};
+
+/** Gap between the parallel lines of an EtherChannel */
+const MEMBER_SPACING = 4;
+
+/** The same path shifted sideways by d pixels (mitred at the bends), for parallel EtherChannel lines. */
+const offsetPath = (path: TopologyPoint[], d: number): TopologyPoint[] => {
+  if (d === 0) return path;
+  const normal = (p: TopologyPoint, q: TopologyPoint) => {
+    const length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    return { x: -(q.y - p.y) / length, y: (q.x - p.x) / length };
+  };
+  return path.map((point, i) => {
+    const before = i > 0 ? normal(path[i - 1], point) : null;
+    const after = i < path.length - 1 ? normal(point, path[i + 1]) : null;
+    const n0 = before ?? after!;
+    const n1 = after ?? before!;
+    const sum = { x: n0.x + n1.x, y: n0.y + n1.y };
+    const length = Math.hypot(sum.x, sum.y);
+    if (length < 1e-6) return { x: point.x + n0.x * d, y: point.y + n0.y * d };
+    const n = { x: sum.x / length, y: sum.y / length };
+    const scale = d / Math.max(0.3, n.x * n0.x + n.y * n0.y);
+    return { x: point.x + n.x * scale, y: point.y + n.y * scale };
+  });
+};
+
+/** Angle in degrees of the longest leg, for the EtherChannel ring drawn across it. */
+const longestLegAngle = (path: TopologyPoint[]): number => {
+  let best = 0;
+  let bestLength = -1;
+  for (let i = 1; i < path.length; i++) {
+    const dx = path[i].x - path[i - 1].x;
+    const dy = path[i].y - path[i - 1].y;
+    const length = Math.hypot(dx, dy);
+    if (length > bestLength) {
+      bestLength = length;
+      best = (Math.atan2(dy, dx) * 180) / Math.PI;
+    }
+  }
+  return best;
+};
+
+/** Middle of the longest leg: where the speed badge and the cable popover go. */
+const longestLegMiddle = (path: TopologyPoint[]): TopologyPoint => {
+  let best = { x: (path[0].x + path[path.length - 1].x) / 2, y: (path[0].y + path[path.length - 1].y) / 2 };
+  let bestLength = -1;
+  for (let i = 1; i < path.length; i++) {
+    const length = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    if (length > bestLength) {
+      bestLength = length;
+      best = { x: (path[i].x + path[i - 1].x) / 2, y: (path[i].y + path[i - 1].y) / 2 };
+    }
+  }
+  return best;
+};
 
 /** "TenGigabitEthernet1/0/1" -> "Te1/0/1", the way Cisco prints it in show commands. */
+/**
+ * EtherChannel member ports as one label: "Gi3/41,Gi3/43,Gi3/45,Gi3/47" -> "Gi3/41,43,45,47",
+ * and a run of neighbours "Te1/1/1,Te1/1/2,Te1/1/3,Te1/1/4" -> "Te1/1/1-4".
+ */
+const shortMemberList = (ports: string[]): string => {
+  const parts = ports.map(p => p.match(/^(.*?)(\d+)$/));
+  const prefix = parts[0]?.[1];
+  if (!prefix || parts.some(m => !m || m[1] !== prefix)) return ports.join(',');
+  const numbers = parts.map(m => Number(m![2])).sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let i = 0; i < numbers.length; i++) {
+    let j = i;
+    while (j + 1 < numbers.length && numbers[j + 1] === numbers[j] + 1) j++;
+    runs.push(j > i ? `${numbers[i]}-${numbers[j]}` : String(numbers[i]));
+    i = j;
+  }
+  return prefix + runs.join(',');
+};
+
 const shortIfName = (name: string): string =>
-  name
+  name.includes(',')
+    ? shortMemberList(name.split(',').map(part => shortIfName(part.trim())))
+    : name
     .replace(/^HundredGig(abit)?E(thernet)?/i, 'Hu')
     .replace(/^FortyGig(abit)?E(thernet)?/i, 'Fo')
     .replace(/^TwentyFiveGig(abit)?E(thernet)?/i, 'Twe')
@@ -129,6 +243,8 @@ export const TopologyPage: React.FC = () => {
   // A node mirrors the status of the inventory device with the same management IP
   const nodeStatus = (node: TopologyNode) => devices.find(d => d.ip === node.ip)?.status ?? node.status;
   const [showAddModal, setShowAddModal] = useState(false);
+  // Network discovery over LLDP/CDP (finds devices that are not registered yet)
+  const [showDiscovery, setShowDiscovery] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
 
   // Dragging state
@@ -164,6 +280,15 @@ export const TopologyPage: React.FC = () => {
   const [linkNotice, setLinkNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const linkDraftRef = useRef(linkDraft);
   linkDraftRef.current = linkDraft;
+  // Bend point being dragged on the selected cable; saved on mouse up
+  const [bendDrag, setBendDrag] = useState<{
+    linkId: string;
+    index: number;
+    points: TopologyPoint[];
+    moved: boolean;
+  } | null>(null);
+  const bendDragRef = useRef(bendDrag);
+  bendDragRef.current = bendDrag;
 
   // Add Node Form State
   const [newNode, setNewNode] = useState({
@@ -233,6 +358,59 @@ export const TopologyPage: React.FC = () => {
       window.removeEventListener('mouseup', handleUp);
     };
   }, [isPanning]);
+
+  const isBendDragging = bendDrag !== null;
+  // Layout effect: listening before the next mouse event, so a quick drag isn't lost
+  useLayoutEffect(() => {
+    if (!isBendDragging) return;
+    const handleMove = (e: MouseEvent) => {
+      const drag = bendDragRef.current;
+      if (!drag) return;
+      const at = toCanvasPoint(e.clientX, e.clientY);
+      const points = drag.points.map((p, i) => (i === drag.index ? { x: snap(at.x), y: snap(at.y) } : p));
+      setBendDrag({ ...drag, points, moved: true });
+    };
+    const handleUp = () => {
+      const drag = bendDragRef.current;
+      setBendDrag(null);
+      // A plain click (or the first click of a double-click) on a bend saves nothing
+      if (drag?.moved) void updateTopologyLink(drag.linkId, { points: drag.points });
+    };
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBendDragging, zoomLevel]);
+
+  /** Bend points of a cable, using the in-progress drag when there is one. */
+  const linkPoints = (link: TopologyLink): TopologyPoint[] =>
+    bendDrag?.linkId === link.id ? bendDrag.points : link.points ?? [];
+
+  /** Double-click on a cable: add a bend point there, between the two stops it falls between. */
+  const addBendPoint = (link: TopologyLink, a: TopologyPoint, b: TopologyPoint, clientX: number, clientY: number) => {
+    const at = toCanvasPoint(clientX, clientY);
+    const points = link.points ?? [];
+    const stops = [a, ...points, b];
+    let index = 0;
+    let best = Infinity;
+    for (let i = 1; i < stops.length; i++) {
+      // Measure against the drawn legs, so a click on an elbow lands in the right gap
+      const leg = cablePath(stops[i - 1], stops[i], link.route);
+      for (let j = 1; j < leg.length; j++) {
+        const d = distanceToSegment(at, leg[j - 1], leg[j]);
+        if (d < best) {
+          best = d;
+          index = i - 1;
+        }
+      }
+    }
+    const next = [...points];
+    next.splice(index, 0, { x: snap(at.x), y: snap(at.y) });
+    void updateTopologyLink(link.id, { points: next });
+  };
 
   const toCanvasPoint = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -439,6 +617,11 @@ export const TopologyPage: React.FC = () => {
     { value: 'copper_1g', label: '1G Copper', color: '#3b82f6' },
     { value: 'trunk', label: 'Trunk', color: '#a855f7' },
   ];
+  const routeOptions: { value: NonNullable<TopologyLink['route']>; labelKey: string; glyph: string }[] = [
+    { value: 'straight', labelKey: 'linkRouteStraight', glyph: '╲' },
+    { value: 'hv', labelKey: 'linkRouteHv', glyph: '┐' },
+    { value: 'vh', labelKey: 'linkRouteVh', glyph: '└' },
+  ];
   const getLinkColor = (link: Pick<TopologyLink, 'linkType'> & { status?: TopologyLink['status'] }) =>
     link.status === 'down'
       ? '#f43f5e'
@@ -521,6 +704,14 @@ export const TopologyPage: React.FC = () => {
           {/* Edit Mode Toggle (Admin & Engineer Only) */}
           {canEdit && (
             <>
+              <button
+                onClick={() => setShowDiscovery(true)}
+                title={t('discoverHint')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500"
+              >
+                <Radar className="w-3.5 h-3.5" />
+                <span>{t('discoverButton')}</span>
+              </button>
               <button
                 onClick={toggleEditMode}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
@@ -661,65 +852,142 @@ export const TopologyPage: React.FC = () => {
               const isSelected = selectedLinkId === link.id;
               const a = nodeCenter(sourceNode);
               const b = nodeCenter(targetNode);
+              const bends = linkPoints(link);
+              const path = cablePath(a, b, link.route, bends);
+              const pathPoints = path.map(p => `${p.x},${p.y}`).join(' ');
+              const middle = longestLegMiddle(path);
+              const members = Math.max(1, link.members ?? 1);
               const baseWidth = link.linkType === 'fiber_40g' ? 3 : 2;
               // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48".
               // Measured from where the cable leaves the node box (160 x 70, see nodeCenter), not
               // as a fraction of the cable, so a short vertical cable doesn't push them onto the box.
-              const portLabelAt = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+              // With bends, the label goes on the first leg that leaves the box, not on a leg hidden under it.
+              const portLabelAt = (route: TopologyPoint[]) => {
+                const end = route[0];
+                const inBox = (p: TopologyPoint) => Math.abs(p.x - end.x) <= 80 && Math.abs(p.y - end.y) <= 35;
+                let i = 1;
+                while (i < route.length - 1 && inBox(route[i])) i++;
+                const from = route[i - 1];
+                const to = route[i];
                 const dx = to.x - from.x;
                 const dy = to.y - from.y;
                 const length = Math.hypot(dx, dy) || 1;
                 const ux = dx / length;
                 const uy = dy / length;
-                const exit = Math.min(ux ? 80 / Math.abs(ux) : Infinity, uy ? 35 / Math.abs(uy) : Infinity);
-                const distance = Math.min(exit + 18, length * 0.45);
-                return { x: from.x + ux * distance, y: from.y + uy * distance };
+                const exitX = ux > 0 ? (end.x + 80 - from.x) / ux : ux < 0 ? (end.x - 80 - from.x) / ux : Infinity;
+                const exitY = uy > 0 ? (end.y + 35 - from.y) / uy : uy < 0 ? (end.y - 35 - from.y) / uy : Infinity;
+                const exit = Math.max(0, Math.min(exitX, exitY));
+                // A short drop into the box after a bend may take the label further along (up to 60%)
+                const share = route.length > 2 ? 0.6 : 0.45;
+                const distance = i === 1 ? Math.min(exit + 18, length * share) : Math.min(exit + 18, exit + (length - exit) * share);
+                // A cable heading left gets its label on the left of the point, clear of the node box
+                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5 };
               };
-              const sourceLabel = portLabelAt(a, b);
-              const targetLabel = portLabelAt(b, a);
+              const sourceLabel = portLabelAt(path);
+              const targetLabel = portLabelAt([...path].reverse());
 
               return (
                 <g key={link.id}>
-                  <line
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    stroke={getLinkColor(link)}
-                    strokeWidth={isSelected ? baseWidth + 3 : baseWidth}
-                    strokeDasharray={isDegraded ? '5,5' : 'none'}
-                    opacity={isSelected ? 1 : 0.7}
-                  />
+                  {members > 1 ? (
+                    <>
+                      {/* EtherChannel: one line per bundled cable, with a ring across them as on paper diagrams */}
+                      {Array.from({ length: members }, (_, k) => (
+                        <polyline
+                          key={k}
+                          points={offsetPath(path, (k - (members - 1) / 2) * MEMBER_SPACING)
+                            .map(p => `${p.x},${p.y}`)
+                            .join(' ')}
+                          fill="none"
+                          stroke={getLinkColor(link)}
+                          strokeWidth={isSelected ? 2 : 1.25}
+                          strokeDasharray={isDegraded ? '5,5' : 'none'}
+                          strokeLinejoin="miter"
+                          opacity={isSelected ? 1 : 0.8}
+                        />
+                      ))}
+                      <ellipse
+                        cx={middle.x}
+                        cy={middle.y}
+                        rx={5}
+                        ry={((members - 1) * MEMBER_SPACING) / 2 + 6}
+                        transform={`rotate(${longestLegAngle(path)} ${middle.x} ${middle.y})`}
+                        fill="none"
+                        stroke={getLinkColor(link)}
+                        strokeWidth={1.5}
+                      >
+                        <title>{`EtherChannel × ${members}`}</title>
+                      </ellipse>
+                    </>
+                  ) : (
+                    <polyline
+                      points={pathPoints}
+                      fill="none"
+                      stroke={getLinkColor(link)}
+                      strokeWidth={isSelected ? baseWidth + 3 : baseWidth}
+                      strokeDasharray={isDegraded ? '5,5' : 'none'}
+                      strokeLinejoin="round"
+                      opacity={isSelected ? 1 : 0.7}
+                    />
+                  )}
                   {/* Wide invisible hit area so cables are easy to click in edit mode */}
                   {editMode && canEdit && !linkDraft && (
-                    <line
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
+                    <polyline
+                      points={pathPoints}
+                      fill="none"
                       stroke="transparent"
-                      strokeWidth={14}
+                      strokeWidth={14 + (members - 1) * MEMBER_SPACING}
                       style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
                       onMouseDown={e => {
                         e.stopPropagation();
                         setSelectedLinkId(link.id);
                       }}
-                    />
+                      onDoubleClick={e => {
+                        e.stopPropagation();
+                        addBendPoint(link, a, b, e.clientX, e.clientY);
+                      }}
+                    >
+                      <title>{t('linkBendHint')}</title>
+                    </polyline>
                   )}
+                  {/* Bend point handles on the selected cable: drag to move, double-click to remove */}
+                  {editMode &&
+                    canEdit &&
+                    isSelected &&
+                    bends.map((p, index) => (
+                      <circle
+                        key={index}
+                        cx={p.x}
+                        cy={p.y}
+                        r={6}
+                        className="fill-white dark:fill-slate-900"
+                        stroke={getLinkColor(link)}
+                        strokeWidth={2}
+                        style={{ pointerEvents: 'all', cursor: 'move' }}
+                        onMouseDown={e => {
+                          e.stopPropagation();
+                          setBendDrag({ linkId: link.id, index, points: bends, moved: false });
+                        }}
+                        onDoubleClick={e => {
+                          e.stopPropagation();
+                          void updateTopologyLink(link.id, { points: bends.filter((_, i) => i !== index) });
+                        }}
+                      />
+                    ))}
                   {/* Speed Badge along link midpoint */}
                   <text
-                    x={(a.x + b.x) / 2}
-                    y={(a.y + b.y) / 2 - 5}
+                    x={middle.x}
+                    y={members > 1 ? middle.y - ((members - 1) * MEMBER_SPACING) / 2 - 10 : middle.y - 5}
                     className="fill-slate-500 dark:fill-slate-400"
                     fontSize="9"
                     fontFamily="monospace"
                     textAnchor="middle"
                   >
-                    {link.speed}
+                    {members > 1 ? `${members} × ${link.speed}` : link.speed}
                   </text>
                   {link.sourcePort && (
                     <text
-                      x={sourceLabel.x + 6}
+                      x={sourceLabel.leftward ? sourceLabel.x - 6 : sourceLabel.x + 6}
+                      textAnchor={sourceLabel.leftward ? 'end' : 'start'}
                       dominantBaseline="middle"
                       y={sourceLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
@@ -732,7 +1000,8 @@ export const TopologyPage: React.FC = () => {
                   )}
                   {link.targetPort && (
                     <text
-                      x={targetLabel.x + 6}
+                      x={targetLabel.leftward ? targetLabel.x - 6 : targetLabel.x + 6}
+                      textAnchor={targetLabel.leftward ? 'end' : 'start'}
                       dominantBaseline="middle"
                       y={targetLabel.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
@@ -779,8 +1048,7 @@ export const TopologyPage: React.FC = () => {
               const s = link && topologyNodes.find(n => n.id === link.source);
               const d = link && topologyNodes.find(n => n.id === link.target);
               if (!link || !s || !d) return null;
-              const a = nodeCenter(s);
-              const b = nodeCenter(d);
+              const middle = longestLegMiddle(cablePath(nodeCenter(s), nodeCenter(d), link.route, linkPoints(link)));
               const draft =
                 portDraft?.linkId === link.id
                   ? portDraft
@@ -798,7 +1066,7 @@ export const TopologyPage: React.FC = () => {
               return (
                 <div
                   onMouseDown={e => e.stopPropagation()}
-                  style={{ left: `${(a.x + b.x) / 2}px`, top: `${(a.y + b.y) / 2 + 10}px` }}
+                  style={{ left: `${middle.x}px`, top: `${middle.y + 10}px` }}
                   className="absolute -translate-x-1/2 z-30 flex flex-col gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px]"
                 >
                   {/* Interface at each end of the cable */}
@@ -829,6 +1097,53 @@ export const TopologyPage: React.FC = () => {
                   {link.discovered && (
                     <span className="px-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">{t('linkPortsDiscovered')}</span>
                   )}
+                  {/* How the cable is drawn: straight, or right-angle bends (ทก. 2.3.4.1) */}
+                  <div className="flex items-center gap-0.5 border-b border-slate-100 dark:border-slate-800 pb-1">
+                    {routeOptions.map(r => (
+                      <button
+                        key={r.value}
+                        onClick={() => updateTopologyLink(link.id, { route: r.value })}
+                        title={t(r.labelKey)}
+                        className={`flex items-center gap-1 px-2 py-1 rounded-md font-semibold whitespace-nowrap ${
+                          (link.route ?? 'straight') === r.value
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="font-mono">{r.glyph}</span>
+                        {t(r.labelKey)}
+                      </button>
+                    ))}
+                    {(link.points?.length ?? 0) > 0 && (
+                      <button
+                        onClick={() => updateTopologyLink(link.id, { points: [] })}
+                        className="px-2 py-1 rounded-md font-semibold whitespace-nowrap text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                      >
+                        {t('linkBendClear')}
+                      </button>
+                    )}
+                  </div>
+                  <span className="px-1.5 text-[10px] text-slate-400">{t('linkBendHint')}</span>
+                  {/* EtherChannel / LACP: number of physical cables in this link */}
+                  <div className="flex items-center gap-1 px-1 border-b border-slate-100 dark:border-slate-800 pb-1">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">{t('linkMembers')}</span>
+                    <button
+                      onClick={() => updateTopologyLink(link.id, { members: Math.max(1, (link.members ?? 1) - 1) })}
+                      disabled={(link.members ?? 1) <= 1}
+                      className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 font-bold disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <span className="w-5 text-center font-mono font-semibold">{link.members ?? 1}</span>
+                    <button
+                      onClick={() => updateTopologyLink(link.id, { members: Math.min(8, (link.members ?? 1) + 1) })}
+                      disabled={(link.members ?? 1) >= 8}
+                      className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 font-bold disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                    <span className="text-[10px] text-slate-400">{t('linkMembersHint')}</span>
+                  </div>
                   <div className="flex items-center gap-0.5">
                   {cableTypes.map(c => (
                     <button
@@ -1017,6 +1332,13 @@ export const TopologyPage: React.FC = () => {
         </div>
         );
       })()}
+
+      {showDiscovery && (
+        <DiscoveryModal
+          onClose={() => setShowDiscovery(false)}
+          onAdded={count => showLinkNotice(true, t('discoverAdded').replace('{n}', String(count)))}
+        />
+      )}
 
       {/* Modal: Add Node */}
       {showAddModal && (

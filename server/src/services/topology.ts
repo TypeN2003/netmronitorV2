@@ -152,7 +152,42 @@ export interface ResolvedNeighbor {
   remotePort: string;
   remoteDeviceId: string;
   speedMbps: number;
+  /** Physical cables to the same neighbour (EtherChannel); set by groupParallelNeighbors */
+  members?: number;
 }
+
+/** "Gi3/41" before "Gi3/43" before "Gi3/5" sorts by the numbers, as a person would. */
+const byPortName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+/**
+ * LLDP/CDP run per physical port, so an EtherChannel of four cables shows up as four
+ * neighbour rows for the same device. Fold them into one link: both ends list every member
+ * port ("Gi3/41,Gi3/43,..."), in a stable order so the link isn't rewritten every poll.
+ */
+export const groupParallelNeighbors = (neighbors: ResolvedNeighbor[]): ResolvedNeighbor[] => {
+  const groups = new Map<string, ResolvedNeighbor[]>();
+  for (const neighbor of neighbors) {
+    const group = groups.get(neighbor.remoteDeviceId) ?? [];
+    group.push(neighbor);
+    groups.set(neighbor.remoteDeviceId, group);
+  }
+  return [...groups.values()].map(group => {
+    if (group.length === 1) return { ...group[0], members: 1 };
+    const sorted = [...group].sort((a, b) => byPortName(a.localPort, b.localPort));
+    return {
+      remoteDeviceId: group[0].remoteDeviceId,
+      localPort: sorted.map(n => n.localPort).filter(Boolean).join(','),
+      remotePort: sorted
+        .map(n => n.remotePort)
+        .filter(Boolean)
+        .sort(byPortName)
+        .join(','),
+      // Link speed is per member; the drawing shows "N ×" in front of it
+      speedMbps: Math.max(...group.map(n => n.speedMbps)),
+      members: group.length,
+    };
+  });
+};
 
 /**
  * Turn LLDP/CDP neighbours into Topology links with port names on both ends (ทก. 2.3.4.3).
@@ -161,9 +196,11 @@ export interface ResolvedNeighbor {
  * - An existing link keeps whatever port names a human typed; only blanks are filled,
  *   and links the poller created itself are kept current.
  * - The upper tier (lower number) becomes the source, so the line reads Core -> Distribution.
+ * - Several cables to the same neighbour become one EtherChannel link (`members`).
  */
-export const syncDiscoveredLinks = async (deviceId: string, neighbors: ResolvedNeighbor[]): Promise<void> => {
-  if (neighbors.length === 0) return;
+export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeighbor[]): Promise<void> => {
+  if (polled.length === 0) return;
+  const neighbors = groupParallelNeighbors(polled);
 
   const ownNode = await prisma.topologyNode.findFirst({ where: { deviceId } });
   if (!ownNode) return;
@@ -201,6 +238,15 @@ export const syncDiscoveredLinks = async (deviceId: string, neighbors: ResolvedN
       const sourcePort = (ownIsSource ? nextOwn : nextFar) || null;
       const targetPort = (ownIsSource ? nextFar : nextOwn) || null;
 
+      // Cable count: discovery keeps its own links current, and fills in a bundle on a link a
+      // human drew as a single cable; a count a human set to more than one is left alone
+      const members = neighbor.members ?? 1;
+      const currentMembers = existing.members ?? 1;
+      const nextMembers = ownedByDiscovery || (currentMembers === 1 && members > 1) ? members : currentMembers;
+      if (nextMembers !== currentMembers) {
+        await prisma.topologyLink.update({ where: { id: existing.id }, data: { members: nextMembers } });
+      }
+
       if (sourcePort !== existing.sourcePort || targetPort !== existing.targetPort) {
         await prisma.topologyLink.update({
           where: { id: existing.id },
@@ -232,6 +278,7 @@ export const syncDiscoveredLinks = async (deviceId: string, neighbors: ResolvedN
         speed: LINK_SPEED_LABEL[linkType],
         status: 'up',
         discovered: true,
+        members: neighbor.members ?? 1,
       },
     });
     logs.push({
@@ -239,7 +286,9 @@ export const syncDiscoveredLinks = async (deviceId: string, neighbors: ResolvedN
       host: ownNode.label,
       ip: ownNode.ip,
       tag: '%NETMON-5-LINK_DISCOVERED',
-      message: `Topology link discovered over LLDP/CDP: ${ownNode.label} ${neighbor.localPort} <-> ${remote.label} ${neighbor.remotePort}`,
+      message:
+        `Topology link discovered over LLDP/CDP: ${ownNode.label} ${neighbor.localPort} <-> ${remote.label} ${neighbor.remotePort}` +
+        ((neighbor.members ?? 1) > 1 ? ` (EtherChannel, ${neighbor.members} cables)` : ''),
     });
   }
 

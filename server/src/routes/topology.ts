@@ -15,6 +15,7 @@ import { LINK_SPEED_LABEL, LINK_TYPES, layoutTiers, withInternetBandShift } from
 import { INTERNET_NODE_ID, switchInternetCheckOff } from '../services/internet-check.js';
 import { events } from '../services/events.js';
 import { nowTimestamp } from '../utils/time.js';
+import { discoverNetwork, DiscoveryBusyError } from '../services/discovery.js';
 
 export const topologyRouter = Router();
 
@@ -33,8 +34,16 @@ const NODE_TYPES = [
   'server',
 ] as const;
 
-/** Interface name at one end of a link, e.g. Gi1/0/48. Blank clears it. */
-const portName = z.string().trim().max(60).optional();
+/** Interface name at one end of a link, e.g. Gi1/0/48, or an EtherChannel's members "Gi3/41,Gi3/43". Blank clears it. */
+const portName = z.string().trim().max(200).optional();
+
+/** How a cable is drawn: straight line, or right-angle bends going horizontal / vertical first. */
+const LINK_ROUTES = ['straight', 'hv', 'vh'] as const;
+/** Bend points the cable passes through, in canvas pixels. */
+const linkPoints = z
+  .array(z.object({ x: z.number().finite().min(0).max(20000), y: z.number().finite().min(0).max(20000) }))
+  .max(20)
+  .optional();
 
 topologyRouter.get(
   '/',
@@ -188,6 +197,34 @@ topologyRouter.delete(
   })
 );
 
+// ---------------------------------------------------------------- discovery
+
+/**
+ * POST /api/topology/discover
+ *
+ * Follows LLDP/CDP neighbours out from the registered devices (SNMP reads only) and
+ * returns the devices that are not registered yet, with the cables they were seen on.
+ * Registers nothing: the page lets a person pick which ones to add.
+ */
+topologyRouter.post(
+  '/discover',
+  canEdit,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const input = z
+      .object({
+        seedDeviceIds: z.array(z.string()).max(200).optional(),
+        maxDepth: z.number().int().min(1).max(5).optional(),
+      })
+      .parse(req.body ?? {});
+    try {
+      res.json(await discoverNetwork({ ...input, author: authorOf(req.user!) }));
+    } catch (error) {
+      if (error instanceof DiscoveryBusyError) throw new HttpError(409, error.message, 'DISCOVERY_RUNNING');
+      throw error;
+    }
+  })
+);
+
 // ---------------------------------------------------------------- links
 
 topologyRouter.post(
@@ -244,7 +281,15 @@ topologyRouter.patch(
   canEdit,
   asyncHandler(async (req, res) => {
     const input = z
-      .object({ linkType: z.enum(LINK_TYPES).optional(), sourcePort: portName, targetPort: portName })
+      .object({
+        linkType: z.enum(LINK_TYPES).optional(),
+        sourcePort: portName,
+        targetPort: portName,
+        route: z.enum(LINK_ROUTES).optional(),
+        points: linkPoints,
+        // EtherChannel: how many physical cables the link bundles
+        members: z.number().int().min(1).max(8).optional(),
+      })
       .parse(req.body);
     const existing = await prisma.topologyLink.findUnique({ where: { id: req.params.id } });
     if (!existing) throw new HttpError(404, 'Link not found', 'NOT_FOUND');
@@ -257,6 +302,9 @@ topologyRouter.patch(
         ...(input.targetPort !== undefined ? { targetPort: input.targetPort || null } : {}),
         // Once a human edits the ports, the poller stops overwriting them
         ...(input.sourcePort !== undefined || input.targetPort !== undefined ? { discovered: false } : {}),
+        ...(input.route ? { route: input.route } : {}),
+        ...(input.members !== undefined ? { members: input.members } : {}),
+        ...(input.points !== undefined ? { points: input.points.map(({ x, y }) => ({ x: Math.round(x), y: Math.round(y) })) } : {}),
       },
     });
     res.json(serializeTopologyLink(link));

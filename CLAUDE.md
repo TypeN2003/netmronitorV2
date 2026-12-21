@@ -206,6 +206,11 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 
 ## การตัดสินใจที่ผู้ใช้เลือกแล้ว (อย่าย้อนกลับโดยไม่ถาม)
 
+- **ค้นหาอุปกรณ์อัตโนมัติจาก LLDP/CDP** (ผู้ใช้สั่งเพิ่ม ต่อยอด ทก. 2.3.4.1/2.3.4.3, ไม่มีข้อตรงใน ทก.) ปุ่ม "ค้นหาอุปกรณ์" หน้า Topology → `POST /api/topology/discover`
+  (`server/src/services/discovery.ts`): เริ่มจากอุปกรณ์ที่ลงทะเบียน อ่านตารางเพื่อนบ้านด้วย SNMP GET/WALK เท่านั้น ไล่ต่อสูงสุด 5 ชั้น ใช้ community/v3 ของอุปกรณ์ที่เจอ
+  **ไม่เพิ่มอุปกรณ์เอง** ต้องให้คนติ๊กแล้วกดเพิ่ม (ผ่าน `POST /api/devices` + `copySnmpFromDeviceId` รหัส SNMP ไม่ออกไปถึงเบราว์เซอร์)
+- **EtherChannel** เพื่อนบ้านหลายพอร์ตไปอุปกรณ์เดียวกัน = ลิงก์เดียว `members` = จำนวนสาย พอร์ตเก็บเป็นรายการ "Gi3/41,Gi3/43" วาดเป็นเส้นขนาน + วงรีคร่อม;
+  เส้นแบบหักมุม/จุดหัก (`route`, `points`) ตั้งเองในโหมดแก้ไข (ผู้ใช้ขอให้ดูเหมือนแผนผัง FITM ปี 2017)
 - **สถานะอุปกรณ์ = ICMP + SNMP** (ผู้ใช้เปลี่ยนจาก SNMP อย่างเดียว, ทก. 2.4.2.2) ping 1 ครั้งต่ออุปกรณ์ในรอบ polling เดิม ไม่มี loop แยก (2.4.6)
   ping ไม่ได้ + SNMP ไม่ได้ = Offline (Critical); ping ได้ + SNMP ไม่ตอบ = Warning `snmp_silent` (Alert Warning);
   ping ไม่ได้ + SNMP ได้ = Online ป้าย `icmp_blocked` (ไม่แจ้ง — firewall บล็อก ICMP ไม่ใช่เครื่องล่ม); `pingMs` = ICMP, `snmpMs` = เวลาตอบ SNMP
