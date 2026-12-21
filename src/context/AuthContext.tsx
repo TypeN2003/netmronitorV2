@@ -12,6 +12,8 @@ import { ApiError, SessionEndReason, api, setAuthToken, setUnauthorizedHandler }
 interface AuthResult {
   success: boolean;
   error?: string;
+  /** Server error code (e.g. BAD_CREDENTIALS), so a page can show a translated sentence */
+  code?: string;
 }
 
 /** Reasons that sign the user out; a role change only refreshes the account. */
@@ -168,7 +170,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (user.role === 'Admin') void refreshUsers();
       return { success: true };
     } catch (error) {
-      return { success: false, error: describe(error) };
+      return { success: false, error: describe(error), code: error instanceof ApiError ? error.code : undefined };
     }
   };
 

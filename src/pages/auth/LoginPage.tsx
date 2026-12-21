@@ -35,7 +35,15 @@ export const LoginPage: React.FC = () => {
         else localStorage.removeItem(REMEMBERED_ID_KEY);
         navigate('/dashboard');
       }
-      else setError(res.error || 'Authentication failed');
+      else {
+        // Known failures get a sentence in the chosen language; anything else shows the server's text
+        const known: Record<string, string> = {
+          BAD_CREDENTIALS: t('loginBadCredentials'),
+          SUSPENDED: t('loginSuspended'),
+          RATE_LIMITED: t('loginRateLimited'),
+        };
+        setError((res.code && known[res.code]) || res.error || t('loginFailed'));
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -119,6 +127,8 @@ export const LoginPage: React.FC = () => {
                 <UserIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
+                  name="username"
+                  autoComplete="username"
                   required
                   value={emailOrUser}
                   onChange={e => setEmailOrUser(e.target.value)}
@@ -134,6 +144,8 @@ export const LoginPage: React.FC = () => {
                 <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
                 <input
                   type="password"
+                  name="password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={e => setPassword(e.target.value)}
@@ -189,7 +201,7 @@ export const LoginPage: React.FC = () => {
 
       {/* Footer */}
       <footer className="text-center py-4 text-xs text-slate-500 font-mono">
-        NetMonitor v4.2-Enterprise · KMUTNB NOC Systems · ISO/IEC 27001 Certified
+        NetMonitor · {t('loginFooter')}
       </footer>
     </div>
   );

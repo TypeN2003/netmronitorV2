@@ -63,7 +63,13 @@ authRouter.post(
 
     // No case-insensitive unique lookup across two fields in the schema, so compare in JS
     const candidates = await prisma.user.findMany({
-      where: { OR: [{ email: { equals: needle } }, { name: { equals: identifier.trim() } }] },
+      // insensitive: "Non" and "non" are the same sign-in name (the JS pass below ranks the matches)
+      where: {
+        OR: [
+          { email: { equals: needle, mode: 'insensitive' } },
+          { name: { equals: identifier.trim(), mode: 'insensitive' } },
+        ],
+      },
     });
     const user =
       candidates.find(u => u.email.toLowerCase() === needle) ??
