@@ -5,7 +5,7 @@ import { useNetworkData } from '../../context/NetworkDataContext';
 import { api, ApiError, type DiscoveredDevice, type DiscoveryResult } from '../../services/api';
 import type { DeviceType } from '../../types';
 
-const DEVICE_TYPES: DeviceType[] = ['Router', 'Firewall', 'Core Switch', 'Distribution Switch', 'Edge Switch', 'Server'];
+const DEVICE_TYPES: DeviceType[] = ['Router', 'Firewall', 'Core Switch', 'Server', 'Distribution Switch', 'Edge Switch'];
 
 /** "TenGigabitEthernet1/1/1" -> "Te1/1/1" */
 const shortPort = (name: string) =>

@@ -365,11 +365,11 @@ export const DevicesPage: React.FC = () => {
             >
               <option value="all">{t('allTypes')}</option>
               <option value="Router">Router</option>
+              <option value="Firewall">Firewall</option>
               <option value="Core Switch">Core Switch</option>
+              <option value="Server">Server</option>
               <option value="Distribution Switch">Distribution Switch</option>
               <option value="Edge Switch">Edge Switch</option>
-              <option value="Firewall">Firewall</option>
-              <option value="Server">Server</option>
             </select>
           </div>
 

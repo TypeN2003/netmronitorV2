@@ -407,7 +407,7 @@ export const BackupManager: React.FC = () => {
               <Layers className="w-4 h-4 text-cyan-500" />
               <span>{t('backupArchiveTitle')}</span>
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono font-semibold">
-                {filteredBackups.length} snapshots
+                {filteredBackups.length} {t('backupSnapshots')}
               </span>
             </h3>
           </div>
@@ -420,7 +420,7 @@ export const BackupManager: React.FC = () => {
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search archive, IP, checksum..."
+                placeholder={t('backupSearchPlaceholder')}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-slate-900 dark:text-white focus:outline-none"
               />
             </div>
@@ -431,7 +431,7 @@ export const BackupManager: React.FC = () => {
               onChange={e => setFilterDevice(e.target.value)}
               className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white focus:outline-none"
             >
-              <option value="all">All Devices</option>
+              <option value="all">{t('backupAllDevices')}</option>
               {devices.map(d => (
                 <option key={d.id} value={d.id}>
                   {d.name} ({d.ip})
@@ -445,10 +445,10 @@ export const BackupManager: React.FC = () => {
               onChange={e => setFilterTrigger(e.target.value)}
               className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white focus:outline-none"
             >
-              <option value="all">All Trigger Types</option>
-              <option value="scheduled">Scheduled (CRON)</option>
-              <option value="manual">Manual Trigger</option>
-              <option value="pre-change">Pre-Change Safety</option>
+              <option value="all">{t('triggerAll')}</option>
+              <option value="scheduled">{t('triggerScheduled')}</option>
+              <option value="manual">{t('triggerManual')}</option>
+              <option value="pre-change">{t('triggerPreChange')}</option>
             </select>
           </div>
         </div>
@@ -458,20 +458,20 @@ export const BackupManager: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-4">Device & IP</th>
+                <th className="py-3 px-4">{t('backupDeviceAndIp')}</th>
                 <th className="py-3 px-3">{t('versionTag')}</th>
                 <th className="py-3 px-3">{t('backupTimestamp')}</th>
                 <th className="py-3 px-3">{t('fileSize')}</th>
                 <th className="py-3 px-3">{t('checksum')}</th>
                 <th className="py-3 px-3">{t('triggeredBy')}</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-4 text-right">{t('actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredBackups.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400">
-                    No configuration backups found matching criteria.
+                    {t('backupNoMatch')}
                   </td>
                 </tr>
               ) : (
@@ -548,7 +548,7 @@ export const BackupManager: React.FC = () => {
                             : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
                         }`}
                       >
-                        {bk.triggerType}
+                        {bk.triggerType === 'scheduled' ? t('triggerScheduledShort') : bk.triggerType === 'pre-change' ? t('triggerPreChange') : t('triggerManual')}
                       </span>
                     </td>
 
@@ -659,12 +659,12 @@ export const BackupManager: React.FC = () => {
                     {copiedConfig ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        <span>Copied!</span>
+                        <span>{t('copiedScript')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Script</span>
+                        <span>{t('copyScript')}</span>
                       </>
                     )}
                   </button>
@@ -865,7 +865,7 @@ export const BackupManager: React.FC = () => {
                 </span>
               </div>
               <div>
-                <span className="text-slate-500">Version:</span>{' '}
+                <span className="text-slate-500">{t('versionTag')}:</span>{' '}
                 <span className="text-cyan-500">{restoreConfirmBackup.versionTag}</span>
               </div>
               <div>

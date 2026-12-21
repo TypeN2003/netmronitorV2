@@ -59,6 +59,13 @@ export const useConfirmDelete = () => {
       onMouseDown={e => {
         if (e.target === e.currentTarget) finish(false);
       }}
+      // Esc closes only this dialog; preventDefault keeps a panel underneath from closing too
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(false);
+        }
+      }}
     >
       <div
         role="dialog"
@@ -101,7 +108,6 @@ export const useConfirmDelete = () => {
             onChange={e => setTyped(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && wordOk) finish(true);
-              if (e.key === 'Escape') finish(false);
             }}
             placeholder={DELETE_WORD}
             className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:border-rose-500"
