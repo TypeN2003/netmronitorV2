@@ -312,9 +312,9 @@ export const UsersPage: React.FC = () => {
                     onChange={e => setNewUser({ ...newUser, role: e.target.value as Role })}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white focus:outline-none"
                   >
-                    <option value="Admin">Admin (Full Control)</option>
-                    <option value="Engineer">Engineer (Technical Ops)</option>
-                    <option value="Viewer">Viewer (Read-Only)</option>
+                    <option value="Admin">{t('roleAdmin')}</option>
+                    <option value="Engineer">{t('roleEngineer')}</option>
+                    <option value="Viewer">{t('roleViewer')}</option>
                   </select>
                 </div>
               </div>

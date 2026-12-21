@@ -176,7 +176,7 @@ export const EventLogsPage: React.FC = () => {
               onChange={e => setSeverityFilter(e.target.value)}
               className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none"
             >
-              <option value="all">All Severities</option>
+              <option value="all">{t('logsAllSeverities')}</option>
               <option value="critical">Critical</option>
               <option value="error">Error</option>
               <option value="warning">Warning</option>
@@ -193,7 +193,7 @@ export const EventLogsPage: React.FC = () => {
               onChange={e => setFacilityFilter(e.target.value)}
               className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none font-mono"
             >
-              <option value="all">All Facilities</option>
+              <option value="all">{t('logsAllFacilities')}</option>
               <option value="LOCAL7">LOCAL7</option>
               <option value="AUTH">AUTH</option>
               <option value="SYSTEM">SYSTEM</option>

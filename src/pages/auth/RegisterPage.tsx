@@ -72,7 +72,7 @@ export const RegisterPage: React.FC = () => {
     const res = await sendRegisterCode(email.trim());
     if (!res.success) {
       setVerifyState(sentTo === emailVerifiedFor && code !== '' ? 'sent' : 'idle');
-      setError(errorText(res, 'Could not send the code'));
+      setError(errorText(res, t('verifySendFailed')));
       return;
     }
     setSentTo(emailVerifiedFor);
@@ -122,7 +122,7 @@ export const RegisterPage: React.FC = () => {
           navigate('/dashboard');
         }, 1500);
       } else {
-        setError(errorText(res, 'Registration failed'));
+        setError(errorText(res, t('registerFailed')));
         // These mean the code is gone on the server; let them ask for a new one now
         if (res.code === 'CODE_EXPIRED' || res.code === 'TOO_MANY_ATTEMPTS' || res.code === 'NO_CODE') {
           setCode('');
