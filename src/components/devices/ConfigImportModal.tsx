@@ -107,7 +107,7 @@ const validateConfig = (content: string): ValidationResult => {
 };
 
 
-const DEVICE_TYPES: DeviceType[] = ['Router', 'Firewall', 'Core Switch', 'Distribution Switch', 'Edge Switch', 'Server'];
+const DEVICE_TYPES: DeviceType[] = ['Router', 'Firewall', 'Core Switch', 'Server', 'Distribution Switch', 'Edge Switch'];
 
 const PORTS_BY_TYPE: Record<DeviceType, number> = {
   Router: 8,

@@ -14,7 +14,7 @@ import { FileCode2, Plus, Pencil, Trash2, X, Loader2, CheckCircle2, XCircle } fr
  */
 
 const FORMATS: ConfigTemplate['format'][] = ['cisco_ios', 'fortios', 'json', 'generic'];
-const DEVICE_TYPES = ['Any', 'Router', 'Firewall', 'Core Switch', 'Distribution Switch', 'Edge Switch', 'Server'];
+const DEVICE_TYPES = ['Any', 'Router', 'Firewall', 'Core Switch', 'Server', 'Distribution Switch', 'Edge Switch'];
 
 const inputClass =
   'w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500';
