@@ -565,7 +565,8 @@ export const SettingsPage: React.FC = () => {
                   <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('telegramToken')}</label>
                   <input
                     type="password"
-                    autoComplete="off"
+                    // "off" is ignored on password inputs: Chrome would fill in the saved login
+                    autoComplete="new-password"
                     value={telegramToken}
                     onChange={e => setTelegramToken(e.target.value)}
                     placeholder={

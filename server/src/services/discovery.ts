@@ -153,6 +153,9 @@ export const discoverNetwork = async (options: {
               const key = n.remoteIp ?? `name:${n.remoteName.toLowerCase()}`;
               let entry = found.get(key);
               if (!entry) {
+                // Past the depth the person chose: it would never be tried, so listing it as
+                // "not answering SNMP" would be wrong. Raising the depth finds it.
+                if (item.depth + 1 > maxDepth) continue;
                 if (found.size >= maxDevices) continue;
                 entry = {
                   ip: n.remoteIp ?? '',
@@ -168,7 +171,7 @@ export const discoverNetwork = async (options: {
                   links: [],
                 };
                 found.set(key, entry);
-                if (n.remoteIp && item.depth + 1 <= maxDepth) {
+                if (n.remoteIp) {
                   next.push({ ip: n.remoteIp, depth: item.depth + 1, credentials: item.credentials, found: entry });
                 }
               }

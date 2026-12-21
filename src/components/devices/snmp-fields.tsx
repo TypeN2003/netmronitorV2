@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Loader2, Radio, XCircle } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, Loader2, Radio, XCircle } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { SnmpProbeResult } from '../../types';
 
@@ -57,6 +57,31 @@ export const toSnmpPayload = (form: SnmpFormValues) => ({
 
 const inputClass =
   'w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500';
+
+/**
+ * A community / key field. `new-password` because Chrome ignores autocomplete="off" on
+ * password inputs and would fill in the saved NetMonitor login, which then silently
+ * replaced the device's community on save. The eye button shows what is actually typed.
+ */
+const SecretInput: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({ className, ...props }) => {
+  const { t } = useLanguage();
+  const [shown, setShown] = React.useState(false);
+  return (
+    <div className="relative">
+      <input {...props} type={shown ? 'text' : 'password'} autoComplete="new-password" spellCheck={false} className={`${className ?? ''} pr-8`} />
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={() => setShown(v => !v)}
+        title={shown ? t('hideSecret') : t('showSecret')}
+        aria-label={shown ? t('hideSecret') : t('showSecret')}
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+      >
+        {shown ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+      </button>
+    </div>
+  );
+};
 
 interface SnmpFieldsProps {
   value: SnmpFormValues;
@@ -116,9 +141,7 @@ export const SnmpFields: React.FC<SnmpFieldsProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             {label(t('snmpCommunity'), true)}
-            <input
-              type="password"
-              autoComplete="off"
+            <SecretInput
               value={value.snmpCommunity}
               disabled={disabled}
               onChange={e => set('snmpCommunity', e.target.value)}
@@ -130,9 +153,7 @@ export const SnmpFields: React.FC<SnmpFieldsProps> = ({
           {showWriteCommunity && (
             <div>
               {label(t('snmpWriteCommunity'))}
-              <input
-                type="password"
-                autoComplete="off"
+              <SecretInput
                 value={value.snmpWriteCommunity}
                 disabled={disabled}
                 onChange={e => set('snmpWriteCommunity', e.target.value)}
@@ -197,9 +218,7 @@ export const SnmpFields: React.FC<SnmpFieldsProps> = ({
               </div>
               <div>
                 {label(t('snmpV3AuthKey'), true)}
-                <input
-                  type="password"
-                  autoComplete="off"
+                <SecretInput
                   value={value.snmpV3AuthKey}
                   disabled={disabled}
                   onChange={e => set('snmpV3AuthKey', e.target.value)}
@@ -229,9 +248,7 @@ export const SnmpFields: React.FC<SnmpFieldsProps> = ({
               </div>
               <div>
                 {label(t('snmpV3PrivKey'), true)}
-                <input
-                  type="password"
-                  autoComplete="off"
+                <SecretInput
                   value={value.snmpV3PrivKey}
                   disabled={disabled}
                   onChange={e => set('snmpV3PrivKey', e.target.value)}
