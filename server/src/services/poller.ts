@@ -374,7 +374,24 @@ const syncTopologyStatus = async (): Promise<void> => {
   );
 };
 
-/** Interface names this device has at either end of a Topology link, lower-cased. */
+/**
+ * Compare interface names the way a person reads them: "GigabitEthernet1/0/48" from SNMP and
+ * "Gi1/0/48" typed on the Topology page are the same port.
+ */
+const portKey = (name: string): string =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/^hundredgig(abit)?e(thernet)?/, 'hu')
+    .replace(/^fortygig(abit)?e(thernet)?/, 'fo')
+    .replace(/^twentyfivegig(abit)?e(thernet)?/, 'twe')
+    .replace(/^tengig(abit)?e(thernet)?/, 'te')
+    .replace(/^gigabitethernet/, 'gi')
+    .replace(/^fastethernet/, 'fa')
+    .replace(/^ethernet/, 'eth')
+    .replace(/\s+/g, '');
+
+/** Interface names (portKey) this device has at either end of a Topology link. */
 const linkedPortNames = async (deviceId: string): Promise<Set<string>> => {
   const node = await prisma.topologyNode.findFirst({ where: { deviceId }, select: { id: true } });
   if (!node) return new Set();
@@ -384,7 +401,8 @@ const linkedPortNames = async (deviceId: string): Promise<Set<string>> => {
   const names = new Set<string>();
   for (const link of links) {
     const name = link.source === node.id ? link.sourcePort : link.targetPort;
-    if (name) names.add(name.toLowerCase());
+    // An EtherChannel link lists every member: "Gi3/41,Gi3/43"
+    for (const part of (name ?? '').split(',')) if (part.trim()) names.add(portKey(part));
   }
   return names;
 };
@@ -883,7 +901,7 @@ const applyResult = async (
       before.monitored ||
       Boolean(before.neighborName) ||
       neighborByIf.has(iface.ifIndex) ||
-      linkedPorts.has(iface.name.toLowerCase());
+      linkedPorts.has(portKey(iface.name));
 
     if (watched && wasUp && after === 'down' && iface.adminUp) {
       const peer = before.neighborName
