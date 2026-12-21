@@ -60,13 +60,25 @@ export const DeviceDetailPanel: React.FC<DeviceDetailPanelProps> = ({
   const { t } = useLanguage();
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Esc closes; focus starts on the close button so the keyboard lands inside the panel
+  // The parent passes a new onClose on every render. Keep the latest one in a ref so the
+  // effects below run once: re-running them on each render pulled focus back to the close
+  // button, out of the delete-confirmation box that opens on top of this panel.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Focus starts on the close button so the keyboard lands inside the panel
   useEffect(() => {
     closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+  }, []);
+
+  // Esc closes, unless a dialog on top already used the key (it calls preventDefault)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) onCloseRef.current();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const offline = device.status === 'offline';
   const paused = device.pollEnabled === false;
