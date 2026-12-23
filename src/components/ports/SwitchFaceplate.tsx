@@ -23,8 +23,6 @@ interface SwitchFaceplateProps {
 const BLOCK = 6;
 /** A copper group needs this many jacks (and half the largest group's) to be drawn as its own module. */
 const MODULE_MIN_PORTS = 8;
-/** Blocks per row inside a module of a multi-module chassis: 4 x 6 = 24 jacks, so 1-24 sits over 25-48. */
-const BLOCKS_PER_ROW = 4;
 
 /** "GigabitEthernet1/0/7" -> "Gi", the letters printed in front of the numbers. */
 const shortKind = (name: string): string => /^([A-Za-z-]+?)\s*\d/.exec(name.trim())?.[1].slice(0, 2) ?? '';
@@ -211,13 +209,6 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
     }
     return [...blockMap.entries()].sort((a, b) => a[0] - b[0]).map(([, cols]) => cols);
   };
-  /** A module of a multi-module chassis wraps into rows of BLOCKS_PER_ROW blocks; a fixed switch stays in one row. */
-  const rowsOf = (blocks: ReturnType<typeof blocksOf>) => {
-    if (!multi) return [blocks];
-    const rows: Array<typeof blocks> = [];
-    for (let i = 0; i < blocks.length; i += BLOCKS_PER_ROW) rows.push(blocks.slice(i, i + BLOCKS_PER_ROW));
-    return rows;
-  };
 
   const offline = device.status === 'offline';
   const anyFault = ports.some(p => p.manualFault || (isUp(p) && (p.status === 'error' || p.status === 'warning')));
@@ -372,11 +363,12 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
         {/* Copper blocks: 1 3 5 over 2 4 6. A chassis or stack gets one framed module per line card / member, the jack numbers inside it restart at 1 and the header carries the prefix (Gi1/0) */}
         <div className={multi ? 'flex flex-col gap-4' : undefined}>
           {modules.map(module => {
-            const rows = rowsOf(blocksOf(module.front));
+            // One long row per module, as on the real card (the chassis box scrolls sideways)
+            const rows = [blocksOf(module.front)];
             const first = module.front[0]?.port;
             const last = module.front[module.front.length - 1]?.port;
             const body = rows.map((blocks, r) => (
-              <div key={r} className="flex flex-wrap gap-3">
+              <div key={r} className="flex gap-3">
                 {blocks.map((cols, b) => (
                   <div
                     key={b}
