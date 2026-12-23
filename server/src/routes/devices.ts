@@ -445,6 +445,34 @@ devicesRouter.patch(
       data: { ...rest, ...ssh, updatedAt: now },
     });
 
+    // Open alerts are found by device name (dedupe and auto-resolve), so they follow a rename;
+    // otherwise the old one never resolves and the same fault opens a second alert under the new name.
+    // Event Log rows keep the name they were written under: that is history.
+    if (input.name && input.name !== device.name) {
+      await prisma.alert.updateMany({
+        where: { deviceName: device.name, status: { not: 'resolved' } },
+        data: { deviceName: input.name },
+      });
+      // VLAN traffic alerts carry the gateway switch: "VLAN 305 (name) @ <switch>"
+      const vlanAlerts = await prisma.alert.findMany({
+        where: { deviceName: { endsWith: ` @ ${device.name}` }, status: { not: 'resolved' } },
+        select: { id: true, deviceName: true },
+      });
+      for (const alert of vlanAlerts) {
+        await prisma.alert.update({
+          where: { id: alert.id },
+          data: { deviceName: `${alert.deviceName.slice(0, -device.name.length)}${input.name}` },
+        });
+      }
+      await writeLog({
+        severity: 'Notice',
+        host: input.name,
+        ip: updated.ip,
+        tag: '%NETMON-5-DEVICE_RENAMED',
+        message: `${authorOf(req.user!)} renamed the device "${device.name}" to "${input.name}" in NetMonitor (the hostname on the device is unchanged)`,
+      });
+    }
+
     // Keep the topology node label and address in step with the inventory
     if (input.name || input.ip || input.model) {
       await prisma.topologyNode.updateMany({
