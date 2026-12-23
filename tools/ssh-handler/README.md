@@ -31,3 +31,9 @@ PuTTY จะเปิดและต่อไปที่ IP ของอุป�
 
 ใช้เฉพาะปุ่มเปิด PuTTY การดึง Config ผ่านเว็บ (`POST /api/backups/pull`) ยังเป็น SSH อย่างเดียว
 **ใครติดตั้งไว้แล้วต้องรัน `install.cmd` ใหม่ 1 ครั้ง** เพราะตัวเปิดลิงก์เป็นสำเนาใน `%LOCALAPPDATA%\NetMonitor`
+
+## Chrome ถามถึงแอปอื่น (เช่น WinSCP)
+
+ถ้าในเครื่องมีแอปอื่นลงทะเบียนรับ `ssh://` ทั้งเครื่องไว้ Chrome อาจถามถึงแอปนั้นแทน PuTTY
+`install.cmd` จึงลงทะเบียน "NetMonitor SSH (PuTTY)" เป็นแอปที่เลือกได้ด้วย (เขียนเฉพาะ HKCU) แล้วเลือกครั้งเดียวที่
+Windows Settings > Apps > Default apps > พิมพ์ `ssh` ในช่องค้นหา > เลือก NetMonitor SSH (PuTTY)
