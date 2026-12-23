@@ -108,7 +108,7 @@ const startSwitch = async (port, bind, name, neighbors, bundle) => {
   const child = start([
     'scripts/fake-switch.mjs', String(port), 'public',
     '--bind', bind, '--name', name, '--ports', '48', '--uplinks', '4',
-    '--neighbors', neighbors, '--bundle', bundle,
+    '--neighbors', neighbors, ...(bundle ? ['--bundle', bundle] : []),
   ]);
   if (!(await snmpReady(port, bind))) throw new Error(`fake switch udp/${port} not answering:\n${child.output}`);
   return child;
@@ -152,7 +152,8 @@ try {
   const toB = [`${GI(1)}=TL-Switch-B@${IP_B}:${GI(1)}`, `${GI(2)}=TL-Switch-B@${IP_B}:${GI(48)}`, `${TE(1)}=TL-Switch-B@${IP_B}:${TE(1)}`, `${TE(2)}=TL-Switch-B@${IP_B}:${TE(2)}`].join(';');
   const toA = [`${GI(1)}=TL-Switch-A@${IP_A}:${GI(1)}`, `${GI(48)}=TL-Switch-A@${IP_A}:${GI(2)}`, `${TE(1)}=TL-Switch-A@${IP_A}:${TE(1)}`, `${TE(2)}=TL-Switch-A@${IP_A}:${TE(2)}`].join(';');
   await startSwitch(PORT_A, IP_A, 'TL-Switch-A', toB, `Po1=${TE(1)}+${TE(2)}`);
-  await startSwitch(PORT_B, IP_B, 'TL-Switch-B', toA, `Po1=${TE(1)}+${TE(2)}`);
+  // B does not expose its Port-channel over SNMP: only A can say that Te1/1/1,2 are one bundle
+  await startSwitch(PORT_B, IP_B, 'TL-Switch-B', toA, null);
 
   const server = start(['--import', 'tsx', 'src/index.ts'], {
     ...dbEnv,
