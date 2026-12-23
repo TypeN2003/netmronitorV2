@@ -88,6 +88,7 @@ cd server && bash scripts/smoke-test.sh          # ทดสอบ API 66 ข้
 cd server && node scripts/scope-check.mjs        # ทดสอบฟีเจอร์ ทก. ฉบับแก้ไข 32 ข้อ (DB ใหม่ + fake-switch 2 ตัว ดูหัวไฟล์)
 cd server && node scripts/icmp-check.mjs         # สถานะ ICMP+SNMP, Alert, สิทธิ์ Viewer 81 ข้อ (API :4001 + DB + fake-switch 11621/11622 ของตัวเอง ไม่แตะ :4000)
 cd server && node scripts/monitoring-path-check.mjs  # NetMonitor หลุดเองทั้งหมด = Alert เดียว 19 ข้อ (API :4003 + DB + fake-switch 11631/11632 ของตัวเอง)
+cd server && node scripts/topology-links-check.mjs  # สายแยก/Port-channel/แยกลิงก์เก่าที่รวมผิด 15 ข้อ (API :4004 + DB + fake-switch 11641/11642 ของตัวเอง)
 cd server && node scripts/ui-check.mjs           # เปิดทุกหน้าใน Chrome headless แล้วรายงานที่พัง
 ```
 
@@ -117,6 +118,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 เพิ่มในหน้าเว็บด้วย IP `127.0.0.1` พอร์ต SNMP `11611`
 ตัวเลือก: `--ports 48` `--uplinks 4` (จำนวนพอร์ต), `--name` `--peer` `--peer-port` (เพื่อนบ้าน LLDP ของ Te1/1/1), `--temp 78` (เกินเกณฑ์อุณหภูมิ),
 `--flap 6` (Te1/1/1 ขึ้น/ลงทุก 6 วิ ทดสอบ Port Down/Recovery), `--model 2960` (WS-C2960-48PST-L: Fa0/1–48 + Gi0/1–2 พร้อมค่า PoE ต่อพอร์ต)
+`--bundle "Po1=Te1/1/1+Te1/1/2"` (สร้างอินเทอร์เฟซ Port-channel + ifStackTable ทดสอบการรวมสาย)
 `--svi 305:10.55.10.1/24,10:10.99.3.1/24` (SVI มี IP ทำให้สวิตช์นี้เป็นเกตเวย์ของ VLAN นั้น ทดสอบ VLAN เลขเดียวกันคนละตึก)
 และ vmVlan เขียนได้ (ทดสอบกำหนด VLAN)
 รันสองตัว (`11611` + `11612 --name Lab-Dist-SW-01`) แล้วเพิ่มเป็น `127.0.0.1` / `127.0.0.2` จะได้เส้น Topology พร้อมเลขพอร์ต
@@ -210,7 +212,7 @@ node scripts/ui-check.mjs http://localhost:3000 <viewer-email> <pass>      # Vie
 - **ค้นหาอุปกรณ์อัตโนมัติจาก LLDP/CDP** (ผู้ใช้สั่งเพิ่ม ต่อยอด ทก. 2.3.4.1/2.3.4.3, ไม่มีข้อตรงใน ทก.) ปุ่ม "ค้นหาอุปกรณ์" หน้า Topology → `POST /api/topology/discover`
   (`server/src/services/discovery.ts`): เริ่มจากอุปกรณ์ที่ลงทะเบียน อ่านตารางเพื่อนบ้านด้วย SNMP GET/WALK เท่านั้น ไล่ต่อสูงสุด 5 ชั้น ใช้ community/v3 ของอุปกรณ์ที่เจอ
   **ไม่เพิ่มอุปกรณ์เอง** ต้องให้คนติ๊กแล้วกดเพิ่ม (ผ่าน `POST /api/devices` + `copySnmpFromDeviceId` รหัส SNMP ไม่ออกไปถึงเบราว์เซอร์)
-- **EtherChannel** เพื่อนบ้านหลายพอร์ตไปอุปกรณ์เดียวกัน = ลิงก์เดียว `members` = จำนวนสาย พอร์ตเก็บเป็นรายการ "Gi3/41,Gi3/43" วาดเป็นเส้นขนาน + วงรีคร่อม;
+- **EtherChannel = เฉพาะพอร์ตใน Port-channel เดียวกันตามที่อุปกรณ์รายงาน** (ผู้ใช้อนุมัติ 2026-12-23 หลังเจอ Router Gi0/0/2 และ Gi0/0/3 ไปคนละสายกับ Core แต่แผนผังรวมเป็น "2 × 1 Gbps"): poller อ่านสมาชิกจาก IF-MIB `ifStackStatus` (`readBundles()` ใน collector, GET/WALK อย่างเดียว) พอร์ตที่อยู่ Port-channel เดียวกัน = ลิงก์เดียว `members` = จำนวนสาย เก็บพอร์ตเป็นรายการ "Gi3/41,Gi3/43" วาดเป็นเส้นขนาน + วงรีคร่อม; สายอื่นไปอุปกรณ์เดียวกัน = ลิงก์แยกของตัวเอง (`members` 1) วาดเยื้องข้างกัน (`PAIR_SPACING` ใน `TopologyPage.tsx`) อุปกรณ์ที่ไม่มีตาราง `ifStackTable` = ทุกสายแยก; คู่โหนดเดียวกันมีได้หลายลิงก์ (`POST /api/topology/links` ต้องใส่ชื่อพอร์ตที่ไม่ซ้ำพอร์ตที่ใช้แล้ว ไม่งั้น 409 `LINK_EXISTS`); ลิงก์เก่าที่เคยรวมผิดจะถูกแยกเองรอบ poll ถัดไป (`syncLinksNow()` ใน `services/topology.ts`); เทสต์ `scripts/topology-links-check.mjs` เส้นแบบหักมุม/จุดหัก (`route`, `points`) ตั้งเองในโหมดแก้ไข (ผู้ใช้ขอให้ดูเหมือนแผนผัง FITM ปี 2017)
   เส้นแบบหักมุม/จุดหัก (`route`, `points`) ตั้งเองในโหมดแก้ไข (ผู้ใช้ขอให้ดูเหมือนแผนผัง FITM ปี 2017)
 - **สถานะอุปกรณ์ = ICMP + SNMP** (ผู้ใช้เปลี่ยนจาก SNMP อย่างเดียว, ทก. 2.4.2.2) ping 1 ครั้งต่ออุปกรณ์ในรอบ polling เดิม ไม่มี loop แยก (2.4.6)
   ping ไม่ได้ + SNMP ไม่ได้ = Offline (Critical); ping ได้ + SNMP ไม่ตอบ = Warning `snmp_silent` (Alert Warning);

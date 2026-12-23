@@ -16,6 +16,8 @@ import {
   IF_ADMIN_STATUS,
   IF_OPER_STATUS,
   PHYSICAL_IF_TYPES,
+  LAG_IF_TYPE,
+  AGGREGATE_IF_NAME,
   INTERNAL_IF_DESCR,
   ETHERLIKE,
   ENTITY_MIB,
@@ -91,6 +93,11 @@ export interface PolledNeighbor {
   /** Management IPv4 the neighbour advertised, when it advertised one */
   remoteIp: string | null;
   protocol: 'lldp' | 'cdp';
+  /**
+   * The Port-channel this port belongs to (e.g. "Po1"), read from the device's own ifStackTable;
+   * null for a plain cable. Only ports in the same Port-channel are one EtherChannel link.
+   */
+  bundle: string | null;
 }
 
 export interface PolledVlan {
@@ -714,6 +721,7 @@ const readNeighbors = async (
         remotePort,
         remoteIp: ipByRemote.get(`${localPortNum}.${remIndex}`) ?? null,
         protocol: 'lldp',
+        bundle: null,
       });
     }
   }
@@ -735,12 +743,42 @@ const readNeighbors = async (
         remotePort: printable(devicePorts.get(key)),
         remoteIp: ipv4From(addresses.get(key)),
         protocol: 'cdp',
+        bundle: null,
       });
     }
   }
 
   if (result.length === 0) missing.push('neighbors');
+
+  // Which of these ports are really bundled? Only needed when one device shows up more than once.
+  if (result.length > 1) {
+    const bundles = await readBundles(session, interfaces);
+    for (const neighbor of result) neighbor.bundle = bundles.get(neighbor.ifIndex) ?? null;
+  }
   return result;
+};
+
+/**
+ * Member port ifIndex -> name of its Port-channel. ifStackTable lists "higher.lower" pairs; a pair
+ * whose higher layer is an aggregate interface and whose lower layer is a physical port is a
+ * bundle member. Read-only (GET/WALK). An agent without the table gives an empty map, and then
+ * every cable is drawn on its own rather than guessed to be a bundle.
+ */
+const readBundles = async (session: SnmpSession, interfaces: PolledInterface[]): Promise<Map<number, string>> => {
+  const byIfIndex = new Map(interfaces.map(i => [i.ifIndex, i]));
+  const stack = await session.tryWalk(IF_MIB.ifStackStatus);
+  const bundles = new Map<number, string>();
+  for (const key of stack.keys()) {
+    const [higher, lower] = key.split('.').map(Number);
+    if (!higher || !lower) continue;
+    const aggregate = byIfIndex.get(higher);
+    const member = byIfIndex.get(lower);
+    if (!aggregate || !member || !member.isPhysical || aggregate.isPhysical) continue;
+    if (aggregate.ifType === LAG_IF_TYPE || AGGREGATE_IF_NAME.test(aggregate.name)) {
+      bundles.set(member.ifIndex, aggregate.name);
+    }
+  }
+  return bundles;
 };
 
 // ---------------------------------------------------------------- VLANs

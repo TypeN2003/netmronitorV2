@@ -219,7 +219,7 @@ export const DiscoveryModal: React.FC<{ onClose: () => void; onAdded: (count: nu
                               <span className="font-sans font-semibold">{via.from}</span> {via.local} ↔ {via.remote}
                               {via.cables > 1 && (
                                 <span className="ml-1 px-1 rounded bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 font-sans">
-                                  EtherChannel ×{via.cables}
+                                  {via.cables} {t('discoveryCables')}
                                 </span>
                               )}
                             </div>

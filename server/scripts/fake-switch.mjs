@@ -27,6 +27,10 @@
  *                "TenGigabitEthernet1/1/1=Dist-1@127.0.0.12:Te1/1/1;TenGigabitEthernet1/1/2=Dist-1@127.0.0.12:Te1/1/2"
  *                Each local port is brought up; the same neighbour on several ports is an
  *                EtherChannel. The management IP is what lets discovery reach the neighbour.
+ *   --bundle     Port-channels, ';'-separated: NAME=PORT+PORT, e.g.
+ *                "Po1=TenGigabitEthernet1/1/1+TenGigabitEthernet1/1/2". Adds an ifType 161 interface
+ *                and the ifStackTable rows that say which ports are its members. Neighbours on
+ *                ports outside any --bundle are separate cables, even to the same device.
  *   --descr      sysDescr override (to look like another model)
  *   --part       ENTITY-MIB model name override, e.g. WS-C3850-24T
  *   --svi        addressed SVIs ("interface Vlan305") that make this switch the gateway of
@@ -501,6 +505,42 @@ if (IS_2960) {
       const i = k + 1;
       return [1, i, poeOff(i) ? 2 : 1, poeOff(i) ? 1 : poeMilliwatts(i) > 0 ? 3 : 2];
     })
+  );
+}
+
+// ---------------------------------------------------------------- Port-channels (--bundle)
+
+const BUNDLES = String(flag('bundle', ''))
+  .split(';')
+  .map(entry => entry.trim())
+  .filter(Boolean)
+  .map((entry, i) => {
+    const [name, members = ''] = entry.split('=');
+    const memberPorts = members.split('+').map(m => {
+      const found = ports.find(p => p.name === m.trim());
+      if (!found) throw new Error(`--bundle: no port named ${m}`);
+      return found;
+    });
+    return { name: name.trim(), memberPorts, ifIndex: PORT_COUNT + 200 + i };
+  });
+
+for (const bundle of BUNDLES) {
+  // ifType 161 = ieee8023adLag, like a real Port-channel
+  mib.addTableRow('ifTable', [bundle.ifIndex, `Port-channel${bundle.name.replace(/\D/g, '')}`, 161, 2_000_000_000, macFor(bundle.ifIndex), 1, 1, 0, 0, 0, 0]);
+  mib.addTableRow('ifXTable', [bundle.ifIndex, bundle.name, toCounter64(0), toCounter64(0), 2000, '']);
+}
+if (BUNDLES.length > 0) {
+  // ifStackTable: the Port-channel is the higher layer, each member port a lower layer; status 1 = active
+  table(
+    'ifStackTable',
+    '1.3.6.1.2.1.31.1.2.1',
+    [
+      { number: 1, name: 'ifStackHigherLayer', type: O.Integer },
+      { number: 2, name: 'ifStackLowerLayer', type: O.Integer },
+      { number: 3, name: 'ifStackStatus', type: O.Integer },
+    ],
+    ['ifStackHigherLayer', 'ifStackLowerLayer'],
+    BUNDLES.flatMap(b => b.memberPorts.map(m => [b.ifIndex, m.ifIndex, 1]))
   );
 }
 

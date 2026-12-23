@@ -250,13 +250,26 @@ topologyRouter.post(
     });
     if (nodes.length !== 2) throw new HttpError(404, 'One of the nodes does not exist', 'NOT_FOUND');
 
-    const duplicate = await prisma.topologyLink.findFirst({
+    // Two nodes may be joined by several cables (a routed uplink plus a VLAN cable, say), but each
+    // one needs its own port names: a second cable with no ports could not be told apart from the first
+    const existingLinks = await prisma.topologyLink.findMany({
       where: {
         OR: [
           { source: input.source, target: input.target },
           { source: input.target, target: input.source },
         ],
       },
+    });
+    const endsOf = (link: (typeof existingLinks)[number]) =>
+      link.source === input.source
+        ? { own: link.sourcePort, far: link.targetPort }
+        : { own: link.targetPort, far: link.sourcePort };
+    const duplicate = existingLinks.some(link => {
+      const ends = endsOf(link);
+      if (!input.sourcePort && !input.targetPort) return true;
+      return (
+        (!!input.sourcePort && ends.own === input.sourcePort) || (!!input.targetPort && ends.far === input.targetPort)
+      );
     });
     if (duplicate) throw new HttpError(409, 'These two nodes are already linked', 'LINK_EXISTS');
 

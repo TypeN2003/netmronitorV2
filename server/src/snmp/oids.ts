@@ -36,7 +36,13 @@ export const IF_MIB = {
   ifHCOutOctets: '1.3.6.1.2.1.31.1.1.1.10',
   ifHighSpeed: '1.3.6.1.2.1.31.1.1.1.15',
   ifAlias: '1.3.6.1.2.1.31.1.1.1.18',
+  /** ifStackTable: index higherLayer.lowerLayer; a Port-channel sits "on top of" its member ports */
+  ifStackStatus: '1.3.6.1.2.1.31.1.2.1.3',
 } as const;
+
+/** ifType 161 = ieee8023adLag; Cisco IOS reports a Port-channel as 53 (propVirtual), so the name is checked too */
+export const LAG_IF_TYPE = 161;
+export const AGGREGATE_IF_NAME = /^(po|port-channel|ae|bundle-ether|lag|trk|bond)\d/i;
 
 // ---------------------------------------------------------------- IP-MIB (RFC 4293, legacy ipAddrTable)
 
