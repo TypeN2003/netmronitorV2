@@ -905,10 +905,31 @@ export const TopologyPage: React.FC = () => {
                 const share = route.length > 2 ? 0.6 : 0.45;
                 const distance = i === 1 ? Math.min(exit + 18, length * share) : Math.min(exit + 18, exit + (length - exit) * share);
                 // A cable heading left gets its label on the left of the point, clear of the node box
-                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5 };
+                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5, nx: -uy, ny: ux };
               };
               const sourceLabel = portLabelAt(path);
               const targetLabel = portLabelAt([...path].reverse());
+              // Cables drawn side by side put their labels on the outer side, away from the neighbour,
+              // so the text of one cable never lands on the other. The target label is measured from the
+              // far end, so its normal points the other way round.
+              const shiftSign = Math.sign(pairShift.get(link.id) ?? 0);
+              const LABEL_GAP = 7;
+              const placeLabel = (label: typeof sourceLabel, side: number) => {
+                if (side === 0) {
+                  return { x: label.leftward ? label.x - 6 : label.x + 6, y: label.y, anchor: label.leftward ? 'end' : 'start' };
+                }
+                const ox = label.nx * side * LABEL_GAP;
+                const oy = label.ny * side * LABEL_GAP;
+                const anchor = Math.abs(ox) < 1 ? 'middle' : ox > 0 ? 'start' : 'end';
+                return { x: label.x + ox, y: label.y + oy, anchor };
+              };
+              const sourcePlace = placeLabel(sourceLabel, shiftSign);
+              const targetPlace = placeLabel(targetLabel, -shiftSign);
+              const legAngle = (longestLegAngle(path) * Math.PI) / 180;
+              const badgeSide = shiftSign === 0 || members > 1 ? 0 : shiftSign;
+              const badgeX = middle.x + -Math.sin(legAngle) * badgeSide * 12;
+              const badgeY = middle.y + Math.cos(legAngle) * badgeSide * 12;
+              const badgeAnchor = badgeSide === 0 || Math.abs(Math.sin(legAngle)) < 0.2 ? 'middle' : -Math.sin(legAngle) * badgeSide > 0 ? 'start' : 'end';
 
               return (
                 <g key={link.id}>
@@ -999,21 +1020,22 @@ export const TopologyPage: React.FC = () => {
                     ))}
                   {/* Speed Badge along link midpoint */}
                   <text
-                    x={middle.x}
-                    y={members > 1 ? middle.y - ((members - 1) * MEMBER_SPACING) / 2 - 10 : middle.y - 5}
+                    x={badgeSide === 0 ? middle.x : badgeX}
+                    y={members > 1 ? middle.y - ((members - 1) * MEMBER_SPACING) / 2 - 10 : badgeSide === 0 ? middle.y - 5 : badgeY}
                     className="fill-slate-500 dark:fill-slate-400"
                     fontSize="9"
                     fontFamily="monospace"
-                    textAnchor="middle"
+                    dominantBaseline={badgeSide === 0 ? undefined : 'middle'}
+                    textAnchor={badgeAnchor}
                   >
                     {members > 1 ? `${members} × ${link.speed}` : link.speed}
                   </text>
                   {link.sourcePort && (
                     <text
-                      x={sourceLabel.leftward ? sourceLabel.x - 6 : sourceLabel.x + 6}
-                      textAnchor={sourceLabel.leftward ? 'end' : 'start'}
+                      x={sourcePlace.x}
+                      textAnchor={sourcePlace.anchor as 'start' | 'middle' | 'end'}
                       dominantBaseline="middle"
-                      y={sourceLabel.y}
+                      y={sourcePlace.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
                       fontWeight="600"
@@ -1024,10 +1046,10 @@ export const TopologyPage: React.FC = () => {
                   )}
                   {link.targetPort && (
                     <text
-                      x={targetLabel.leftward ? targetLabel.x - 6 : targetLabel.x + 6}
-                      textAnchor={targetLabel.leftward ? 'end' : 'start'}
+                      x={targetPlace.x}
+                      textAnchor={targetPlace.anchor as 'start' | 'middle' | 'end'}
                       dominantBaseline="middle"
-                      y={targetLabel.y}
+                      y={targetPlace.y}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
                       fontWeight="600"
