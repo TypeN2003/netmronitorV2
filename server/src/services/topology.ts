@@ -205,11 +205,34 @@ export const groupParallelNeighbors = (neighbors: ResolvedNeighbor[]): ResolvedN
   });
 };
 
+/**
+ * Port names compared across spellings: a switch names its own interface "Gi1/0/2" (ifName) while a
+ * neighbour learns "GigabitEthernet1/0/2" over CDP/LLDP. Same port, so they must match.
+ */
+const PORT_PREFIX: Array<[RegExp, string]> = [
+  [/^(?:tengigabitethernet|tengige|tengig|te)(?=\d)/, 'te'],
+  [/^(?:twentyfivegige|twentyfivegigabitethernet|twe)(?=\d)/, 'twe'],
+  [/^(?:fortygigabitethernet|fortygige|fo)(?=\d)/, 'fo'],
+  [/^(?:hundredgige|hundredgigabitethernet|hu)(?=\d)/, 'hu'],
+  [/^(?:gigabitethernet|gigethernet|gig|gi)(?=\d)/, 'gi'],
+  [/^(?:fastethernet|fa)(?=\d)/, 'fa'],
+  [/^(?:port-channel|portchannel|po)(?=\d)/, 'po'],
+  [/^(?:ethernet|eth|et)(?=\d)/, 'et'],
+];
+export const portKey = (name: string): string => {
+  const lower = name.trim().toLowerCase().replace(/\s+/g, '');
+  for (const [pattern, short] of PORT_PREFIX) {
+    if (pattern.test(lower)) return lower.replace(pattern, short);
+  }
+  return lower;
+};
+const samePort = (a: string, b: string): boolean => portKey(a) === portKey(b);
+
 /** A far end that still lists more ports than the neighbour reports is narrowed to what it reports. */
 const narrowPorts = (current: string | null, reported: string): string => {
   const cur = portList(current);
   const rep = portList(reported);
-  if (cur.length > rep.length && rep.length > 0 && rep.every(p => cur.includes(p))) return rep.join(',');
+  if (cur.length > rep.length && rep.length > 0 && rep.every(p => cur.some(c => samePort(c, p)))) return rep.join(',');
   return current ?? '';
 };
 
@@ -271,8 +294,8 @@ const syncLinksNow = async (deviceId: string, polled: ResolvedNeighbor[]): Promi
     //    old link that wrongly folded several cables together)
     // 3) a link a human drew without port names
     const existing =
-      free.find(l => ownEndOf(l).some(p => mine.includes(p))) ??
-      free.find(l => l.discovered && !ownEndOf(l).some(p => reportedHere.has(p)) && ownEndOf(l).length > 0) ??
+      free.find(l => ownEndOf(l).some(p => mine.some(m => samePort(m, p)))) ??
+      free.find(l => l.discovered && !ownEndOf(l).some(p => [...reportedHere].some(r => samePort(r, p))) && ownEndOf(l).length > 0) ??
       free.find(l => ownEndOf(l).length === 0 && !l.sourcePort && !l.targetPort);
 
     if (existing) {

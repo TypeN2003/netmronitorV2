@@ -258,6 +258,23 @@ export const TopologyPage: React.FC = () => {
     return shift;
   }, [topologyLinks]);
 
+  // Labels go on the outer side of each cable; with three or more cables two share a side, so the
+  // inner one is moved along its cable to keep its text off the outer one's (0 = outermost).
+  const pairRank = useMemo(() => {
+    const rank = new Map<string, number>();
+    const sides = new Map<string, Array<[string, number]>>();
+    for (const [id, offset] of pairShift) {
+      const link = topologyLinks.find(l => l.id === id);
+      if (!link) continue;
+      const key = `${link.source < link.target ? link.source : link.target}|${link.source < link.target ? link.target : link.source}|${Math.sign(offset)}`;
+      sides.set(key, [...(sides.get(key) ?? []), [id, Math.abs(offset)]]);
+    }
+    for (const list of sides.values()) {
+      list.sort((a, b) => b[1] - a[1]).forEach(([id], index) => rank.set(id, index));
+    }
+    return rank;
+  }, [pairShift, topologyLinks]);
+
   const [editMode, setEditMode] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
@@ -905,7 +922,7 @@ export const TopologyPage: React.FC = () => {
                 const share = route.length > 2 ? 0.6 : 0.45;
                 const distance = i === 1 ? Math.min(exit + 18, length * share) : Math.min(exit + 18, exit + (length - exit) * share);
                 // A cable heading left gets its label on the left of the point, clear of the node box
-                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5, nx: -uy, ny: ux };
+                return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5, nx: -uy, ny: ux, ux, uy };
               };
               const sourceLabel = portLabelAt(path);
               const targetLabel = portLabelAt([...path].reverse());
@@ -914,21 +931,24 @@ export const TopologyPage: React.FC = () => {
               // far end, so its normal points the other way round.
               const shiftSign = Math.sign(pairShift.get(link.id) ?? 0);
               const LABEL_GAP = 7;
+              const rank = pairRank.get(link.id) ?? 0;
+              const STAGGER = 12;
               const placeLabel = (label: typeof sourceLabel, side: number) => {
                 if (side === 0) {
                   return { x: label.leftward ? label.x - 6 : label.x + 6, y: label.y, anchor: label.leftward ? 'end' : 'start' };
                 }
-                const ox = label.nx * side * LABEL_GAP;
-                const oy = label.ny * side * LABEL_GAP;
-                const anchor = Math.abs(ox) < 1 ? 'middle' : ox > 0 ? 'start' : 'end';
+                // Inner cables slide further from their node, along the cable
+                const ox = label.nx * side * LABEL_GAP + label.ux * rank * STAGGER;
+                const oy = label.ny * side * LABEL_GAP + label.uy * rank * STAGGER;
+                const anchor = Math.abs(label.nx * side) < 0.1 ? 'middle' : label.nx * side > 0 ? 'start' : 'end';
                 return { x: label.x + ox, y: label.y + oy, anchor };
               };
               const sourcePlace = placeLabel(sourceLabel, shiftSign);
               const targetPlace = placeLabel(targetLabel, -shiftSign);
               const legAngle = (longestLegAngle(path) * Math.PI) / 180;
               const badgeSide = shiftSign === 0 || members > 1 ? 0 : shiftSign;
-              const badgeX = middle.x + -Math.sin(legAngle) * badgeSide * 12;
-              const badgeY = middle.y + Math.cos(legAngle) * badgeSide * 12;
+              const badgeX = middle.x + -Math.sin(legAngle) * badgeSide * 12 + Math.cos(legAngle) * rank * STAGGER;
+              const badgeY = middle.y + Math.cos(legAngle) * badgeSide * 12 + Math.sin(legAngle) * rank * STAGGER;
               const badgeAnchor = badgeSide === 0 || Math.abs(Math.sin(legAngle)) < 0.2 ? 'middle' : -Math.sin(legAngle) * badgeSide > 0 ? 'start' : 'end';
 
               return (
