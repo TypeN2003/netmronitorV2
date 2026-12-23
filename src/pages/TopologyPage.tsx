@@ -196,9 +196,19 @@ const BANDS_TOP = 10;
 // Tier 0: the Internet node the poller keeps (server/src/services/internet-check.ts), only while it exists
 const INTERNET_BAND_HEIGHT = 120;
 
+const BAND_PADDING = 16;
+/**
+ * Bands also grow to hold a node dragged below its band's normal height (frontend only; the
+ * server places nodes from the counts alone). When a drag ends, nodes of the layers below are
+ * moved down by the same amount (see the mouse-up handler) so they stay inside their own bands.
+ */
 const tierBands = (nodes: TopologyNode[]) => {
   const counts: Record<number, number> = {};
-  for (const n of nodes) counts[n.tier] = (counts[n.tier] ?? 0) + 1;
+  const lowest: Record<number, number> = {};
+  for (const n of nodes) {
+    counts[n.tier] = (counts[n.tier] ?? 0) + 1;
+    lowest[n.tier] = Math.max(lowest[n.tier] ?? 0, n.y + NODE_HALF_H * 2 + BAND_PADDING);
+  }
   let top = BANDS_TOP;
   const bands: Array<{ tier: number; top: number; height: number; labelKey: string }> = [];
   if ((counts[0] ?? 0) > 0) {
@@ -207,8 +217,9 @@ const tierBands = (nodes: TopologyNode[]) => {
   }
   for (const tier of [1, 2, 3, 4, 5]) {
     const lines = Math.max(TIER_DEFAULT_LINES[tier], Math.ceil((counts[tier] ?? 0) / PER_LINE));
-    bands.push({ tier, top, height: lines * LINE_HEIGHT, labelKey: TIER_LABEL_KEY[tier] });
-    top += lines * LINE_HEIGHT;
+    const height = Math.max(lines * LINE_HEIGHT, (lowest[tier] ?? 0) - top);
+    bands.push({ tier, top, height, labelKey: TIER_LABEL_KEY[tier] });
+    top += height;
   }
   return bands;
 };
@@ -356,6 +367,9 @@ export const TopologyPage: React.FC = () => {
 
   // Dragging state
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
+  const bandsAtDragStart = useRef<ReturnType<typeof tierBands> | null>(null);
+  const nodesRef = useRef<TopologyNode[]>([]);
+  nodesRef.current = topologyNodes;
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const canvasRef = useRef<HTMLDivElement>(null);
 
@@ -427,6 +441,19 @@ export const TopologyPage: React.FC = () => {
     };
 
     const handleWindowMouseUp = () => {
+      // The band of the dragged node grew: push the layers below down by the same amount
+      const before = bandsAtDragStart.current;
+      const nodes = nodesRef.current;
+      const dragged = nodes.find(n => n.id === draggedNodeId);
+      if (dragged && before) {
+        const prev = before.find(b => b.tier === dragged.tier);
+        const now = tierBands(nodes).find(b => b.tier === dragged.tier);
+        const growth = prev && now ? now.top + now.height - (prev.top + prev.height) : 0;
+        if (growth > 0) {
+          for (const n of nodes) if (n.tier > dragged.tier) updateTopologyNodePosition(n.id, n.x, n.y + growth);
+        }
+      }
+      bandsAtDragStart.current = null;
       setDraggedNodeId(null);
     };
 
@@ -650,6 +677,7 @@ export const TopologyPage: React.FC = () => {
       return;
     }
     e.stopPropagation();
+    bandsAtDragStart.current = tierBands(topologyNodes);
     setDraggedNodeId(node.id);
     setSelectedNodeId(node.id);
 
