@@ -1,5 +1,5 @@
 # Opens an ssh:// link in PuTTY. Registered as the Windows handler for ssh:// by install.ps1.
-#   ssh://10.10.0.1            -> putty -ssh 10.10.0.1            (if TCP 22 answers)
+#   ssh://10.10.0.1            -> putty -ssh 10.10.0.1            (if TCP 22 answers with an SSH banner)
 #                              -> putty -telnet 10.10.0.1         (if 22 is closed and TCP 23 answers, after a warning)
 #   ssh://admin@10.10.0.1:2222 -> putty -ssh admin@10.10.0.1 -P 2222   (explicit port: SSH only, no fallback)
 # The link comes from a web page, so it is validated strictly and only ever passed to PuTTY as
@@ -17,11 +17,19 @@ function Show-Message($text) {
     [System.Windows.MessageBox]::Show($text, 'NetMonitor SSH') | Out-Null
 }
 
-function Test-TcpPort($hostName, $port, $ms) {
+function Test-TcpPort($hostName, $port, $ms, [switch]$ExpectSshBanner) {
+    # SSH: TCP must connect AND the device must send an "SSH-" banner. Some devices accept
+    # the TCP connection on 22 without speaking SSH, which a plain connect test would miss.
     $client = New-Object System.Net.Sockets.TcpClient
     try {
         $task = $client.ConnectAsync($hostName, $port)
-        return ($task.Wait($ms) -and $client.Connected)
+        if (-not ($task.Wait($ms) -and $client.Connected)) { return $false }
+        if (-not $ExpectSshBanner) { return $true }
+        $stream = $client.GetStream()
+        $buf = New-Object byte[] 4
+        $read = $stream.ReadAsync($buf, 0, 4)
+        if (-not $read.Wait($ms)) { return $false }
+        return ($read.Result -eq 4 -and [System.Text.Encoding]::ASCII.GetString($buf) -eq "SSH-")
     } catch {
         return $false
     } finally {
@@ -41,7 +49,7 @@ $port = $m.Groups[3].Value
 
 $mode = 'ssh'
 if (-not $port) {
-    if (Test-TcpPort $sshHost $SshPort $ProbeMs) {
+    if (Test-TcpPort $sshHost $SshPort $ProbeMs -ExpectSshBanner) {
         $mode = 'ssh'
     } elseif (Test-TcpPort $sshHost $TelnetPort $ProbeMs) {
         $mode = 'telnet'
@@ -58,6 +66,8 @@ if ($mode -eq 'telnet') {
     $puttyArgs = @('-ssh', $target)
     if ($port) { $puttyArgs += @('-P', $port) }
 }
+
+try { Add-Content -Path (Join-Path $PSScriptRoot "launch.log") -Value ("{0} {1} {2}" -f (Get-Date -Format s), $mode, $sshHost) } catch {}
 
 if ($DryRun) {
     Write-Output ($puttyArgs -join ' ')
