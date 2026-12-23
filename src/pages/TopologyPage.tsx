@@ -71,6 +71,19 @@ const distanceToSegment = (c: TopologyPoint, p: TopologyPoint, q: TopologyPoint)
   return Math.hypot(c.x - (p.x + t * dx), c.y - (p.y + t * dy));
 };
 
+/** Half the node box (160 x 70, see nodeCenter): cables start at its edge, not under it. */
+const NODE_HALF_W = 80;
+const NODE_HALF_H = 35;
+
+/** Where the line from a node's centre toward another point crosses the node's box. */
+const edgePoint = (center: TopologyPoint, toward: TopologyPoint): TopologyPoint => {
+  const dx = toward.x - center.x;
+  const dy = toward.y - center.y;
+  if (!dx && !dy) return center;
+  const t = Math.min(dx ? NODE_HALF_W / Math.abs(dx) : Infinity, dy ? NODE_HALF_H / Math.abs(dy) : Infinity);
+  return { x: center.x + dx * t, y: center.y + dy * t };
+};
+
 /** Gap between the parallel lines of an EtherChannel */
 const MEMBER_SPACING = 4;
 
@@ -274,6 +287,59 @@ export const TopologyPage: React.FC = () => {
     }
     return rank;
   }, [pairShift, topologyLinks]);
+
+  // Straight cables attach to the edge of the node box that faces the other end, and when several
+  // cables use the same edge they are spread along it (ordered by where the other end is) instead of
+  // all piling up at the centre. Cables with bends or right-angle routes just start at the box edge.
+  const attachPoints = useMemo(() => {
+    const byId = new Map(topologyNodes.map(n => [n.id, n]));
+    const centre = (n: TopologyNode): TopologyPoint => ({ x: n.x + NODE_HALF_W, y: n.y + NODE_HALF_H });
+    type Entry = { linkId: string; end: 'a' | 'b'; key: number };
+    const sides = new Map<string, { node: TopologyNode; side: 'top' | 'bottom' | 'left' | 'right'; entries: Entry[] }>();
+    for (const link of topologyLinks) {
+      if ((link.route && link.route !== 'straight') || (link.points?.length ?? 0) > 0) continue;
+      const source = byId.get(link.source);
+      const target = byId.get(link.target);
+      if (!source || !target || source.id === target.id) continue;
+      const ca = centre(source);
+      const cb = centre(target);
+      const dx = cb.x - ca.x;
+      const dy = cb.y - ca.y;
+      const length = Math.hypot(dx, dy) || 1;
+      // Cables side by side between one pair keep the order of their old sideways offset
+      const shift = pairShift.get(link.id) ?? 0;
+      const off = { x: (-dy / length) * shift, y: (dx / length) * shift };
+      const place = (node: TopologyNode, from: TopologyPoint, other: TopologyPoint, end: 'a' | 'b') => {
+        const ox = other.x - from.x;
+        const oy = other.y - from.y;
+        const side = Math.abs(oy) / NODE_HALF_H >= Math.abs(ox) / NODE_HALF_W ? (oy > 0 ? 'bottom' : 'top') : ox > 0 ? 'right' : 'left';
+        const key = (side === 'top' || side === 'bottom' ? other.x + off.x : other.y + off.y) + 0;
+        const id = `${node.id}|${side}`;
+        const group = sides.get(id) ?? { node, side, entries: [] };
+        group.entries.push({ linkId: link.id, end, key });
+        sides.set(id, group);
+      };
+      place(source, ca, cb, 'a');
+      place(target, cb, ca, 'b');
+    }
+    const points = new Map<string, { a?: TopologyPoint; b?: TopologyPoint }>();
+    for (const { node, side, entries } of sides.values()) {
+      entries.sort((p, q) => p.key - q.key || p.linkId.localeCompare(q.linkId));
+      entries.forEach((entry, i) => {
+        const f = (i + 1) / (entries.length + 1);
+        const point: TopologyPoint =
+          side === 'top'
+            ? { x: node.x + 160 * f, y: node.y }
+            : side === 'bottom'
+              ? { x: node.x + 160 * f, y: node.y + 70 }
+              : side === 'left'
+                ? { x: node.x, y: node.y + 70 * f }
+                : { x: node.x + 160, y: node.y + 70 * f };
+        points.set(entry.linkId, { ...(points.get(entry.linkId) ?? {}), [entry.end]: point });
+      });
+    }
+    return points;
+  }, [topologyNodes, topologyLinks, pairShift]);
 
   const [editMode, setEditMode] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
@@ -894,7 +960,19 @@ export const TopologyPage: React.FC = () => {
               const a = nodeCenter(sourceNode);
               const b = nodeCenter(targetNode);
               const bends = linkPoints(link);
-              const path = offsetPath(cablePath(a, b, link.route, bends), pairShift.get(link.id) ?? 0);
+              const spread = attachPoints.get(link.id);
+              const straightCable = (!link.route || link.route === 'straight') && bends.length === 0 && spread?.a && spread?.b;
+              let path: TopologyPoint[];
+              if (straightCable && spread?.a && spread?.b) {
+                path = [spread.a, spread.b];
+              } else {
+                // Starts and ends at the edge of the boxes, along the first / last leg
+                const raw = cablePath(a, b, link.route, bends);
+                const edged = [...raw];
+                edged[0] = edgePoint(a, raw[1]);
+                edged[edged.length - 1] = edgePoint(b, raw[raw.length - 2]);
+                path = offsetPath(edged, pairShift.get(link.id) ?? 0);
+              }
               const pathPoints = path.map(p => `${p.x},${p.y}`).join(' ');
               const middle = longestLegMiddle(path);
               const members = Math.max(1, link.members ?? 1);
@@ -903,8 +981,8 @@ export const TopologyPage: React.FC = () => {
               // Measured from where the cable leaves the node box (160 x 70, see nodeCenter), not
               // as a fraction of the cable, so a short vertical cable doesn't push them onto the box.
               // With bends, the label goes on the first leg that leaves the box, not on a leg hidden under it.
-              const portLabelAt = (route: TopologyPoint[]) => {
-                const end = route[0];
+              const portLabelAt = (route: TopologyPoint[], center: TopologyPoint) => {
+                const end = center;
                 const inBox = (p: TopologyPoint) => Math.abs(p.x - end.x) <= 80 && Math.abs(p.y - end.y) <= 35;
                 let i = 1;
                 while (i < route.length - 1 && inBox(route[i])) i++;
@@ -924,8 +1002,8 @@ export const TopologyPage: React.FC = () => {
                 // A cable heading left gets its label on the left of the point, clear of the node box
                 return { x: from.x + ux * distance, y: from.y + uy * distance, leftward: ux < -0.5, nx: -uy, ny: ux, ux, uy };
               };
-              const sourceLabel = portLabelAt(path);
-              const targetLabel = portLabelAt([...path].reverse());
+              const sourceLabel = portLabelAt(path, a);
+              const targetLabel = portLabelAt([...path].reverse(), b);
               // Cables drawn side by side put their labels on the outer side, away from the neighbour,
               // so the text of one cable never lands on the other. The target label is measured from the
               // far end, so its normal points the other way round.
