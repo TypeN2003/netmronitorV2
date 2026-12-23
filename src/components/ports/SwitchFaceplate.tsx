@@ -21,6 +21,13 @@ interface SwitchFaceplateProps {
 }
 
 const BLOCK = 6;
+/** A copper group needs this many jacks (and half the largest group's) to be drawn as its own module. */
+const MODULE_MIN_PORTS = 8;
+/** Blocks per row inside a module of a multi-module chassis: 4 x 6 = 24 jacks, so 1-24 sits over 25-48. */
+const BLOCKS_PER_ROW = 4;
+
+/** "GigabitEthernet1/0/7" -> "Gi", the letters printed in front of the numbers. */
+const shortKind = (name: string): string => /^([A-Za-z-]+?)\s*\d/.exec(name.trim())?.[1].slice(0, 2) ?? '';
 
 /** The number printed above a jack: the last number of the interface name (Gi1/0/7 -> 7). */
 const jackNumber = (port: PortInfo): string => /(\d+)\s*$/.exec(port.name)?.[1] ?? String(port.id);
@@ -47,9 +54,17 @@ const shortName = (name: string): string => {
 const linked = (port: PortInfo) => port.adminUp && port.status !== 'down';
 const SPEED_RANK: Record<PortInfo['portType'], number> = { RJ45: 0, SFP: 1, 'SFP+': 2, QSFP: 3 };
 
-interface Layout {
-  /** The front copper jacks, each with its 1-based position in the grid. */
+/** One line card (or stack member) of copper jacks: Gi1/0/1-48 is one module, Gi2/0/1-48 the next. */
+interface Module {
+  /** "Gi1/0": kind and bank, the part of the name every jack in it shares */
+  prefix: string;
+  /** The jacks, each with its 1-based position in the module's grid. */
   front: Array<{ port: PortInfo; pos: number }>;
+}
+
+interface Layout {
+  /** Copper modules in chassis order; a fixed switch has exactly one. */
+  modules: Module[];
   /** SFP cages, one per physical cage. */
   cages: PortInfo[];
   /** Copper ports outside the main grid: MGMT, a second stack member, dual-purpose uplinks. */
@@ -62,7 +77,7 @@ interface Layout {
  * Decides where every port goes. Nothing is ever dropped: a port that does not fit the
  * main grid ends up in one of the side modules.
  */
-const layoutPorts = (ports: PortInfo[]): Layout => {
+export const layoutPorts = (ports: PortInfo[]): Layout => {
   const groups = new Map<string, Array<{ port: PortInfo; jack: number }>>();
   const extraCopper: PortInfo[] = [];
   for (const port of ports) {
@@ -76,21 +91,34 @@ const layoutPorts = (ports: PortInfo[]): Layout => {
     groups.set(key, [...(groups.get(key) ?? []), { port, jack: parsed.jack }]);
   }
 
-  // The largest copper group is the front panel (Gi1/0/1-24, Fa0/1-48, Gi0/0-2)
-  const sorted = [...groups.values()].sort((a, b) => b.length - a.length);
-  const main = sorted[0] ?? [];
-  sorted.slice(1).forEach(g => extraCopper.push(...g.map(e => e.port)));
-  const minJack = main.length ? Math.min(...main.map(e => e.jack)) : 1;
-  const taken = new Set<number>();
-  const front: Layout['front'] = [];
-  for (const { port, jack } of [...main].sort((a, b) => a.jack - b.jack)) {
-    const pos = jack - minJack + 1;
-    if (taken.has(pos)) extraCopper.push(port);
-    else {
-      taken.add(pos);
-      front.push({ port, pos });
+  // The largest copper group is the front panel (Gi1/0/1-24, Fa0/1-48, Gi0/0-2). On a chassis or a
+  // stack every line card / member is one group of its own (Gi1/0/1-48, Gi2/0/1-48): each of those
+  // big enough to be a card of jacks becomes a module, the rest (MGMT, Gi0/0) stay in "other ports".
+  const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const largest = sorted[0]?.[1].length ?? 0;
+  const isModule = (g: Array<{ port: PortInfo; jack: number }>) => g.length >= MODULE_MIN_PORTS && g.length * 2 >= largest;
+  const chosen = sorted.filter(([, g], i) => i === 0 || isModule(g));
+  const chosenKeys = new Set(chosen.map(([key]) => key));
+  sorted.filter(([key]) => !chosenKeys.has(key)).forEach(([, g]) => extraCopper.push(...g.map(e => e.port)));
+  // Chassis order: by bank, so slot 1 comes before slot 2 whatever their size
+  chosen.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+
+  const modules: Module[] = chosen.map(([key, group]) => {
+    const minJack = Math.min(...group.map(e => e.jack));
+    const taken = new Set<number>();
+    const front: Module['front'] = [];
+    for (const { port, jack } of [...group].sort((a, b) => a.jack - b.jack)) {
+      const pos = jack - minJack + 1;
+      if (taken.has(pos)) extraCopper.push(port);
+      else {
+        taken.add(pos);
+        front.push({ port, pos });
+      }
     }
-  }
+    const [kind, bank] = key.split('|');
+    const prefix = bank ? `${shortKind(group[0].port.name)}${bank}` : shortKind(group[0].port.name) || kind;
+    return { prefix, front };
+  });
 
   // Cages: IOS lists one cage as several interfaces (Gi1/1/1 and Te1/1/1 on a 3850).
   // Show one per bank/jack, the one carrying the link first, else the faster one.
@@ -121,7 +149,7 @@ const layoutPorts = (ports: PortInfo[]): Layout => {
   };
   cages.sort((a, b) => slot(a).localeCompare(slot(b), undefined, { numeric: true }));
 
-  return { front, cages, extraCopper, aliases };
+  return { modules, cages, extraCopper, aliases };
 };
 const isUp = (port: PortInfo) => port.adminUp && port.status !== 'down';
 const hasTraffic = (port: PortInfo) => isUp(port) && port.inTrafficMbps + port.outTrafficMbps > 0;
@@ -156,28 +184,40 @@ const EmptyJack: React.FC<{ row: 'top' | 'bottom' }> = ({ row }) => (
 
 export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports, selectedPortId, onSelect }) => {
   const { t } = useLanguage();
-  const { front, cages, extraCopper, aliases } = layoutPorts(ports);
-  const copper = front.map(f => f.port);
+  const { modules, cages, extraCopper, aliases } = layoutPorts(ports);
+  const copper = modules.flatMap(m => m.front.map(f => f.port));
+  const multi = modules.length > 1;
 
-  // Columns by grid position, as on the chassis: odd on top, the next even underneath
-  // (1 over 2, 3 over 4 ...), three columns to a block. A missing number leaves a gap
-  // instead of shifting every port after it to the wrong row.
-  const columns = new Map<number, { top?: PortInfo; bottom?: PortInfo }>();
-  front.forEach(({ port, pos }) => {
-    const key = Math.ceil(pos / 2);
-    const column = columns.get(key) ?? {};
-    if (pos % 2 === 1) column.top = port;
-    else column.bottom = port;
-    columns.set(key, column);
-  });
-  const orderedColumns = [...columns.entries()].sort((a, b) => a[0] - b[0]);
-  // A block holds three consecutive column numbers (1-6, 7-12, ...)
-  const blockMap = new Map<number, Array<[number, { top?: PortInfo; bottom?: PortInfo }]>>();
-  for (const entry of orderedColumns) {
-    const b = Math.floor((entry[0] - 1) / (BLOCK / 2));
-    blockMap.set(b, [...(blockMap.get(b) ?? []), entry]);
-  }
-  const blocks = [...blockMap.entries()].sort((a, b) => a[0] - b[0]).map(([, cols]) => cols);
+  /**
+   * Columns by grid position, as on the chassis: odd on top, the next even underneath
+   * (1 over 2, 3 over 4 ...), three columns to a block. A missing number leaves a gap
+   * instead of shifting every port after it to the wrong row.
+   */
+  const blocksOf = (front: Module['front']) => {
+    const columns = new Map<number, { top?: PortInfo; bottom?: PortInfo }>();
+    front.forEach(({ port, pos }) => {
+      const key = Math.ceil(pos / 2);
+      const column = columns.get(key) ?? {};
+      if (pos % 2 === 1) column.top = port;
+      else column.bottom = port;
+      columns.set(key, column);
+    });
+    const orderedColumns = [...columns.entries()].sort((a, b) => a[0] - b[0]);
+    // A block holds three consecutive column numbers (1-6, 7-12, ...)
+    const blockMap = new Map<number, Array<[number, { top?: PortInfo; bottom?: PortInfo }]>>();
+    for (const entry of orderedColumns) {
+      const b = Math.floor((entry[0] - 1) / (BLOCK / 2));
+      blockMap.set(b, [...(blockMap.get(b) ?? []), entry]);
+    }
+    return [...blockMap.entries()].sort((a, b) => a[0] - b[0]).map(([, cols]) => cols);
+  };
+  /** A module of a multi-module chassis wraps into rows of BLOCKS_PER_ROW blocks; a fixed switch stays in one row. */
+  const rowsOf = (blocks: ReturnType<typeof blocksOf>) => {
+    if (!multi) return [blocks];
+    const rows: Array<typeof blocks> = [];
+    for (let i = 0; i < blocks.length; i += BLOCKS_PER_ROW) rows.push(blocks.slice(i, i + BLOCKS_PER_ROW));
+    return rows;
+  };
 
   const offline = device.status === 'offline';
   const anyFault = ports.some(p => p.manualFault || (isUp(p) && (p.status === 'error' || p.status === 'warning')));
@@ -329,24 +369,41 @@ export const SwitchFaceplate: React.FC<SwitchFaceplateProps> = ({ device, ports,
           </div>
         </div>
 
-        {/* Copper blocks: 1 3 5 over 2 4 6 */}
-        {blocks.length > 0 && (
-          <div className="flex flex-wrap gap-3">
-            {blocks.map((cols, b) => (
-              <div
-                key={b}
-                className="flex gap-2 rounded-md border border-slate-300 dark:border-slate-500 bg-slate-200/70 dark:bg-slate-700/60 px-2.5 py-2 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]"
-              >
-                {cols.map(([key, column]) => (
-                  <div key={key} className="flex flex-col gap-2">
-                    {column.top ? jack(column.top, 'top') : <EmptyJack row="top" />}
-                    {column.bottom ? jack(column.bottom, 'bottom') : <EmptyJack row="bottom" />}
+        {/* Copper blocks: 1 3 5 over 2 4 6. A chassis or stack gets one framed module per line card / member, the jack numbers inside it restart at 1 and the header carries the prefix (Gi1/0) */}
+        <div className={multi ? 'flex flex-col gap-4' : undefined}>
+          {modules.map(module => {
+            const rows = rowsOf(blocksOf(module.front));
+            const first = module.front[0]?.port;
+            const last = module.front[module.front.length - 1]?.port;
+            const body = rows.map((blocks, r) => (
+              <div key={r} className="flex flex-wrap gap-3">
+                {blocks.map((cols, b) => (
+                  <div
+                    key={b}
+                    className="flex gap-2 rounded-md border border-slate-300 dark:border-slate-500 bg-slate-200/70 dark:bg-slate-700/60 px-2.5 py-2 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]"
+                  >
+                    {cols.map(([key, column]) => (
+                      <div key={key} className="flex flex-col gap-2">
+                        {column.top ? jack(column.top, 'top') : <EmptyJack row="top" />}
+                        {column.bottom ? jack(column.bottom, 'bottom') : <EmptyJack row="bottom" />}
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
-            ))}
-          </div>
-        )}
+            ));
+            if (!multi) return <React.Fragment key={module.prefix}>{body}</React.Fragment>;
+            return (
+              <div key={module.prefix} className="rounded-lg border border-slate-400/60 dark:border-slate-500 bg-slate-300/30 dark:bg-slate-800/30 p-3">
+                <div className="mb-2 text-[10px] font-mono font-bold tracking-[0.15em] text-slate-600 dark:text-slate-300">
+                  {module.prefix}
+                  {first && last ? ` · ${jackNumber(first)}–${jackNumber(last)}` : ''}
+                </div>
+                <div className="flex flex-col gap-3">{body}</div>
+              </div>
+            );
+          })}
+        </div>
 
         {/* Bottom strip, set off from the copper blocks: LED legend left, uplinks right */}
         <div className="mt-5 pt-4 border-t border-slate-300/80 dark:border-slate-600 flex items-end justify-between gap-6">
