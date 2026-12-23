@@ -240,6 +240,15 @@ const narrowPorts = (current: string | null, reported: string): string => {
 let linkSyncChain: Promise<void> = Promise.resolve();
 
 /**
+ * Port-channels each device reported at its last poll, kept for the other end of the cable:
+ * device -> neighbour device -> [ports of that device in one bundle]. A cable bundle is one thing, but
+ * only one side may be able to say so (the other switch may not expose its Port-channel over SNMP),
+ * and when each end drew it its own way the two polls kept rewriting each other's link. In memory only;
+ * after a restart it is learned again from the next poll.
+ */
+const peerBundles = new Map<string, Map<string, string[][]>>();
+
+/**
  * Turn LLDP/CDP neighbours into Topology links with port names on both ends (ทก. 2.3.4.3).
  *
  * - Both devices must already be on the map; the poller never adds nodes by itself.
@@ -257,7 +266,22 @@ export const syncDiscoveredLinks = (deviceId: string, polled: ResolvedNeighbor[]
 
 const syncLinksNow = async (deviceId: string, polled: ResolvedNeighbor[]): Promise<void> => {
   if (polled.length === 0) return;
-  const neighbors = groupParallelNeighbors(polled);
+
+  // A cable that the far switch reports as part of a Port-channel is bundled even if this end cannot tell
+  const withPeerBundles = polled.map(n => {
+    if (n.bundle) return n;
+    const groups = peerBundles.get(n.remoteDeviceId)?.get(deviceId) ?? [];
+    const index = groups.findIndex(ports => ports.some(p => samePort(p, n.remotePort)));
+    return index >= 0 ? { ...n, bundle: `peer:${n.remoteDeviceId}:${index}` } : n;
+  });
+  const neighbors = groupParallelNeighbors(withPeerBundles);
+
+  const asserted = new Map<string, string[][]>();
+  for (const n of neighbors) {
+    if ((n.members ?? 1) < 2) continue;
+    asserted.set(n.remoteDeviceId, [...(asserted.get(n.remoteDeviceId) ?? []), portList(n.localPort)]);
+  }
+  peerBundles.set(deviceId, asserted);
 
   const ownNode = await prisma.topologyNode.findFirst({ where: { deviceId } });
   if (!ownNode) return;
@@ -300,6 +324,19 @@ const syncLinksNow = async (deviceId: string, polled: ResolvedNeighbor[]): Promi
 
     if (existing) {
       claimed.add(existing.id);
+
+      // A bundle replaces the separate links the same cables were drawn as before (this end or the
+      // far end reported them one by one earlier). Only links discovery made, whose ports are all in the bundle.
+      if (mine.length > 1) {
+        for (const other of free) {
+          if (other.id === existing.id || claimed.has(other.id) || !other.discovered) continue;
+          const own = ownEndOf(other);
+          if (own.length === 0 || !own.every(p => mine.some(m => samePort(m, p)))) continue;
+          await prisma.topologyLink.delete({ where: { id: other.id } });
+          claimed.add(other.id);
+        }
+      }
+
       const ownIsSource = existing.source === ownNode.id;
       const ownEnd = ownIsSource ? existing.sourcePort : existing.targetPort;
       const farEnd = ownIsSource ? existing.targetPort : existing.sourcePort;
