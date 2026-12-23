@@ -683,7 +683,8 @@ const translations: Record<Language, Record<string, string>> = {
     securitySessionsTitle: 'ความปลอดภัยและการจัดการเซสชันการเข้าสู่ระบบ',
     sessionTimeoutHint: 'ไม่ได้ขยับเมาส์หรือพิมพ์ครบเวลานี้ ระบบจะออกจากระบบให้อัตโนมัติ (เตือนก่อน 1 นาที) ทุกการเข้าสู่ระบบยังหมดอายุภายใน JWT_EXPIRES_IN เสมอ',
     // ---- Devices page: SNMP editing and polling control ----
-    editDeviceTitle: 'แก้ไขอุปกรณ์ (สถานที่ / แร็ค / SNMP)',
+    editDeviceTitle: 'แก้ไขอุปกรณ์ (ชื่อ / สถานที่ / แร็ค / SNMP)',
+    deviceNameHint: 'เปลี่ยนเฉพาะชื่อที่แสดงใน NetMonitor ไม่ได้เปลี่ยนชื่อ (hostname) บนตัวอุปกรณ์',
     snmpKeepBlankHint: 'ช่องรหัสจะว่างไว้เสมอเพื่อความปลอดภัย ถ้าไม่กรอกจะใช้ค่าเดิมที่เก็บไว้ ถ้ากรอกจะเปลี่ยนเป็นค่าใหม่',
     lastPollError: 'ข้อผิดพลาดจากการดึงข้อมูลครั้งล่าสุด',
     deviceSaveFailed: 'บันทึกข้อมูลอุปกรณ์ไม่สำเร็จ',
@@ -1631,7 +1632,8 @@ const translations: Record<Language, Record<string, string>> = {
     securitySessionsTitle: 'Security and authentication session governance',
     sessionTimeoutHint: 'With no mouse or keyboard activity for this long you are signed out automatically (with a 1-minute warning). Every sign-in still ends at JWT_EXPIRES_IN at the latest.',
     // ---- Devices page: SNMP editing and polling control ----
-    editDeviceTitle: 'Edit device (location / rack / SNMP)',
+    editDeviceTitle: 'Edit device (name / location / rack / SNMP)',
+    deviceNameHint: 'Renames the device in NetMonitor only; the hostname on the device itself is not changed',
     snmpKeepBlankHint: 'Key fields are always shown blank. Leave them empty to keep the stored secret, or type a value to replace it.',
     lastPollError: 'Last poll error',
     deviceSaveFailed: 'Could not save the device',

@@ -71,7 +71,7 @@ export const DevicesPage: React.FC = () => {
   // Modal States
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [quickBackupMessage, setQuickBackupMessage] = useState<string | null>(null);
-  const [editingLocation, setEditingLocation] = useState<{ device: NetworkDevice; location: string; rack: string; assetNumber: string } | null>(null);
+  const [editingLocation, setEditingLocation] = useState<{ device: NetworkDevice; name: string; location: string; rack: string; assetNumber: string } | null>(null);
   // The SNMP half of the device dialog, kept separate so it can be reused as-is
   const [editSnmp, setEditSnmp] = useState<SnmpFormValues>(EMPTY_SNMP_FORM);
   const [editProbe, setEditProbe] = useState<SnmpProbeResult | null>(null);
@@ -120,7 +120,7 @@ export const DevicesPage: React.FC = () => {
    * blank keeps whatever the server already has, and typing a value replaces it.
    */
   const openDeviceDialog = (device: NetworkDevice) => {
-    setEditingLocation({ device, location: device.location, rack: device.rack, assetNumber: device.assetNumber ?? '' });
+    setEditingLocation({ device, name: device.name, location: device.location, rack: device.rack, assetNumber: device.assetNumber ?? '' });
     setEditSnmp({
       ...EMPTY_SNMP_FORM,
       snmpVersion: device.snmpVersion ?? '2c',
@@ -198,6 +198,8 @@ export const DevicesPage: React.FC = () => {
     }
 
     const res = await updateDevice(editingLocation.device.id, {
+      // Sent only when it changed: a rename moves the open alerts and the map label with it
+      ...(editingLocation.name.trim() !== editingLocation.device.name ? { name: editingLocation.name.trim() } : {}),
       location: editingLocation.location.trim(),
       rack: editingLocation.rack.trim(),
       assetNumber: editingLocation.assetNumber.trim(),
@@ -615,11 +617,24 @@ export const DevicesPage: React.FC = () => {
 
             <form onSubmit={handleSaveLocation} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('locationRack')}</label>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('deviceName')}</label>
                 <input
                   type="text"
                   required
                   autoFocus
+                  maxLength={120}
+                  value={editingLocation.name}
+                  onChange={e => setEditingLocation({ ...editingLocation, name: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t('deviceNameHint')}</p>
+              </div>
+
+              <div>
+                <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">{t('locationRack')}</label>
+                <input
+                  type="text"
+                  required
                   value={editingLocation.location}
                   onChange={e => setEditingLocation({ ...editingLocation, location: e.target.value })}
                   placeholder="Building B - Floor 3"

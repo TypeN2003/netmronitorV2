@@ -239,8 +239,16 @@ try {
   const extra = await call('POST', '/topology/links', { source: nodeA.id, target: nodeB.id, linkType: 'copper_1g', sourcePort: GI(30), targetPort: GI(30) });
   ok(extra.status === 201, '5. a further cable on new ports is accepted (201)', extra.status);
 
+  // ---- 6. rename a device (ทก. 2.3.1.1): the map label follows, a taken name is refused, the log notes it
+  const renamed = await call('PATCH', `/devices/${devA.id}`, { name: 'TL-Switch-A-renamed' });
+  ok(renamed.status === 200 && renamed.json.name === 'TL-Switch-A-renamed', '6. a device can be renamed', renamed.status);
+  ok((await topology()).nodes.find(n => n.id === nodeA.id)?.label === 'TL-Switch-A-renamed', '6. the topology node label follows the new name');
+  const taken = await call('PATCH', `/devices/${devB.id}`, { name: 'TL-Switch-A-renamed' });
+  ok(taken.status === 409, '6. a name that is already used is refused (409)', taken.status);
+
   const logs = (await call('GET', '/syslogs?limit=500')).json;
   ok(logs.some(l => l.tag === '%NETMON-5-LINK_DISCOVERED'), 'event log: %NETMON-5-LINK_DISCOVERED written');
+  ok(logs.some(l => l.tag === '%NETMON-5-DEVICE_RENAMED'), 'event log: %NETMON-5-DEVICE_RENAMED written');
 } catch (error) {
   console.log(`ERROR ${error instanceof Error ? error.message : error}`);
   process.exitCode = 1;
