@@ -234,6 +234,18 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   // ---------------------------------------------------------------- loading
 
+  // Positions dragged on the map but not saved yet. Every refresh from the server (SSE events, the
+  // fallback interval) replaces the node list; without this a node snaps back to where the server has it
+  // in the middle of the drag. Cleared when the layout is saved or auto-arranged.
+  const unsavedPositions = useRef(new Map<string, { x: number; y: number }>());
+  const keepUnsaved = (nodes: TopologyNode[]): TopologyNode[] =>
+    unsavedPositions.current.size === 0
+      ? nodes
+      : nodes.map(n => {
+          const moved = unsavedPositions.current.get(n.id);
+          return moved ? { ...n, x: moved.x, y: moved.y } : n;
+        });
+
   const applyBootstrap = useCallback((snapshot: Awaited<ReturnType<typeof api.bootstrap>>): void => {
     setDevices(snapshot.devices);
     setPortsByDevice(snapshot.portsByDevice);
@@ -243,7 +255,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setConfigTemplates(snapshot.configTemplates ?? []);
     setVlanRules(snapshot.vlanRules ?? []);
     setClients(snapshot.clients);
-    setTopologyNodes(snapshot.topologyNodes);
+    setTopologyNodes(keepUnsaved(snapshot.topologyNodes));
     setTopologyLinks(snapshot.topologyLinks);
     setAlerts(snapshot.alerts);
     setSyslogs(snapshot.syslogs);
@@ -272,7 +284,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     try {
       const [nextDevices, topology] = await Promise.all([api.devices.list(), api.topology.get()]);
       setDevices(nextDevices);
-      setTopologyNodes(topology.nodes);
+      setTopologyNodes(keepUnsaved(topology.nodes));
       setTopologyLinks(topology.links);
       if (isOperator) {
         const [nextPorts, nextVlans] = await Promise.all([api.ports.all(), api.vlans.list()]);
@@ -856,12 +868,13 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
    * `saveTopologyLayout()` is what writes the positions to the server.
    */
   const updateTopologyNodePosition = (id: string, x: number, y: number): void => {
+    unsavedPositions.current.set(id, { x, y });
     setTopologyNodes(prev => prev.map(n => (n.id === id ? { ...n, x, y } : n)));
   };
 
   const reloadTopology = async (): Promise<void> => {
     const topology = await api.topology.get();
-    setTopologyNodes(topology.nodes);
+    setTopologyNodes(keepUnsaved(topology.nodes));
     setTopologyLinks(topology.links);
   };
 
@@ -947,6 +960,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const { nodes } = await api.topology.saveLayout(
         topologyNodes.map(n => ({ id: n.id, x: n.x, y: n.y, isCollapsed: n.isCollapsed }))
       );
+      unsavedPositions.current.clear();
       setTopologyNodes(nodes);
       return { success: true };
     } catch (error) {
@@ -957,6 +971,7 @@ export const NetworkDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const autoLayoutTopology = async (): Promise<ActionResult> => {
     try {
       const { nodes } = await api.topology.autoLayout();
+      unsavedPositions.current.clear();
       setTopologyNodes(nodes);
       return { success: true };
     } catch (error) {
