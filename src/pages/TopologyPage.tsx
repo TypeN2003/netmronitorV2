@@ -71,9 +71,9 @@ const distanceToSegment = (c: TopologyPoint, p: TopologyPoint, q: TopologyPoint)
   return Math.hypot(c.x - (p.x + t * dx), c.y - (p.y + t * dy));
 };
 
-/** Half the node box (160 x 70, see nodeCenter): cables start at its edge, not under it. */
-const NODE_HALF_W = 80;
-const NODE_HALF_H = 35;
+/** Half the node box (176 x 54, w-44 / h-[54px] on the node div): cables start at its edge, not under it. */
+const NODE_HALF_W = 88;
+const NODE_HALF_H = 27;
 
 /** Where the line from a node's centre toward another point crosses the node's box. */
 const edgePoint = (center: TopologyPoint, toward: TopologyPoint): TopologyPoint => {
@@ -329,12 +329,12 @@ export const TopologyPage: React.FC = () => {
         const f = (i + 1) / (entries.length + 1);
         const point: TopologyPoint =
           side === 'top'
-            ? { x: node.x + 160 * f, y: node.y }
+            ? { x: node.x + NODE_HALF_W * 2 * f, y: node.y }
             : side === 'bottom'
-              ? { x: node.x + 160 * f, y: node.y + 70 }
+              ? { x: node.x + NODE_HALF_W * 2 * f, y: node.y + NODE_HALF_H * 2 }
               : side === 'left'
-                ? { x: node.x, y: node.y + 70 * f }
-                : { x: node.x + 160, y: node.y + 70 * f };
+                ? { x: node.x, y: node.y + NODE_HALF_H * 2 * f }
+                : { x: node.x + NODE_HALF_W * 2, y: node.y + NODE_HALF_H * 2 * f };
         points.set(entry.linkId, { ...(points.get(entry.linkId) ?? {}), [entry.end]: point });
       });
     }
@@ -736,7 +736,7 @@ export const TopologyPage: React.FC = () => {
       ? '#f59e0b'
       : cableTypes.find(c => c.value === link.linkType)?.color ?? '#3b82f6';
 
-  const nodeCenter = (node: TopologyNode) => ({ x: node.x + 80, y: node.y + 35 });
+  const nodeCenter = (node: TopologyNode) => ({ x: node.x + NODE_HALF_W, y: node.y + NODE_HALF_H });
 
   const getNodeBorder = (node: TopologyNode) => {
     if (hoverTargetId === node.id) return 'ring-4 ring-emerald-400 border-emerald-500 shadow-lg';
@@ -978,12 +978,12 @@ export const TopologyPage: React.FC = () => {
               const members = Math.max(1, link.members ?? 1);
               const baseWidth = link.linkType === 'fiber_40g' ? 3 : 2;
               // Port labels sit near their own end of the cable, so it reads "Te1/0/1 ---- Gi1/0/48".
-              // Measured from where the cable leaves the node box (160 x 70, see nodeCenter), not
+              // Measured from where the cable leaves the node box (176 x 54, see NODE_HALF_W), not
               // as a fraction of the cable, so a short vertical cable doesn't push them onto the box.
               // With bends, the label goes on the first leg that leaves the box, not on a leg hidden under it.
               const portLabelAt = (route: TopologyPoint[], center: TopologyPoint) => {
                 const end = center;
-                const inBox = (p: TopologyPoint) => Math.abs(p.x - end.x) <= 80 && Math.abs(p.y - end.y) <= 35;
+                const inBox = (p: TopologyPoint) => Math.abs(p.x - end.x) <= NODE_HALF_W && Math.abs(p.y - end.y) <= NODE_HALF_H;
                 let i = 1;
                 while (i < route.length - 1 && inBox(route[i])) i++;
                 const from = route[i - 1];
@@ -993,8 +993,8 @@ export const TopologyPage: React.FC = () => {
                 const length = Math.hypot(dx, dy) || 1;
                 const ux = dx / length;
                 const uy = dy / length;
-                const exitX = ux > 0 ? (end.x + 80 - from.x) / ux : ux < 0 ? (end.x - 80 - from.x) / ux : Infinity;
-                const exitY = uy > 0 ? (end.y + 35 - from.y) / uy : uy < 0 ? (end.y - 35 - from.y) / uy : Infinity;
+                const exitX = ux > 0 ? (end.x + NODE_HALF_W - from.x) / ux : ux < 0 ? (end.x - NODE_HALF_W - from.x) / ux : Infinity;
+                const exitY = uy > 0 ? (end.y + NODE_HALF_H - from.y) / uy : uy < 0 ? (end.y - NODE_HALF_H - from.y) / uy : Infinity;
                 const exit = Math.max(0, Math.min(exitX, exitY));
                 // A short drop into the box after a bend may take the label further along (up to 60%)
                 const share = route.length > 2 ? 0.6 : 0.45;
@@ -1011,18 +1011,27 @@ export const TopologyPage: React.FC = () => {
               const LABEL_GAP = 7;
               const rank = pairRank.get(link.id) ?? 0;
               const STAGGER = 12;
-              const placeLabel = (label: typeof sourceLabel, side: number) => {
-                if (side === 0) {
-                  return { x: label.leftward ? label.x - 6 : label.x + 6, y: label.y, anchor: label.leftward ? 'end' : 'start' };
-                }
-                // Inner cables slide further from their node, along the cable
-                const ox = label.nx * side * LABEL_GAP + label.ux * rank * STAGGER;
-                const oy = label.ny * side * LABEL_GAP + label.uy * rank * STAGGER;
-                const anchor = Math.abs(label.nx * side) < 0.1 ? 'middle' : label.nx * side > 0 ? 'start' : 'end';
-                return { x: label.x + ox, y: label.y + oy, anchor };
+              // The name is written along the cable (rotated, kept upright), starting just outside the node box
+              // and sitting beside the line. Cables side by side put it on their outer side; a lone cable puts it above.
+              const placeLabel = (label: typeof sourceLabel, side: number, text: string) => {
+                const half = (text.length * 5.4) / 2;
+                const cx = label.x + label.ux * (half - 2) + label.ux * rank * STAGGER;
+                const cy = label.y + label.uy * (half - 2) + label.uy * rank * STAGGER;
+                let angle = (Math.atan2(label.uy, label.ux) * 180) / Math.PI;
+                if (angle > 90) angle -= 180;
+                if (angle <= -90) angle += 180;
+                // Normal of the text's own "up" direction after the flip above
+                const rad = (angle * Math.PI) / 180;
+                const upX = Math.sin(rad);
+                const upY = -Math.cos(rad);
+                // side: +1 = along label normal (nx,ny); 0 = above the cable
+                let sign = 1;
+                if (side !== 0) sign = (label.nx * side * upX + label.ny * side * upY) >= 0 ? 1 : -1;
+                const off = side === 0 ? 7 : LABEL_GAP;
+                return { x: cx + upX * sign * off, y: cy + upY * sign * off, angle };
               };
-              const sourcePlace = placeLabel(sourceLabel, shiftSign);
-              const targetPlace = placeLabel(targetLabel, -shiftSign);
+              const sourcePlace = placeLabel(sourceLabel, shiftSign, shortIfName(link.sourcePort ?? ''));
+              const targetPlace = placeLabel(targetLabel, -shiftSign, shortIfName(link.targetPort ?? ''));
               const legAngle = (longestLegAngle(path) * Math.PI) / 180;
               const badgeSide = shiftSign === 0 || members > 1 ? 0 : shiftSign;
               const badgeX = middle.x + -Math.sin(legAngle) * badgeSide * 12 + Math.cos(legAngle) * rank * STAGGER;
@@ -1131,9 +1140,10 @@ export const TopologyPage: React.FC = () => {
                   {link.sourcePort && (
                     <text
                       x={sourcePlace.x}
-                      textAnchor={sourcePlace.anchor as 'start' | 'middle' | 'end'}
+                      textAnchor="middle"
                       dominantBaseline="middle"
                       y={sourcePlace.y}
+                      transform={`rotate(${sourcePlace.angle} ${sourcePlace.x} ${sourcePlace.y})`}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
                       fontWeight="600"
@@ -1145,9 +1155,10 @@ export const TopologyPage: React.FC = () => {
                   {link.targetPort && (
                     <text
                       x={targetPlace.x}
-                      textAnchor={targetPlace.anchor as 'start' | 'middle' | 'end'}
+                      textAnchor="middle"
                       dominantBaseline="middle"
                       y={targetPlace.y}
+                      transform={`rotate(${targetPlace.angle} ${targetPlace.x} ${targetPlace.y})`}
                       className="fill-cyan-700 dark:fill-cyan-300"
                       fontSize="9"
                       fontWeight="600"
@@ -1328,7 +1339,7 @@ export const TopologyPage: React.FC = () => {
                   top: `${node.y}px`,
                   cursor: linkDraft ? 'crosshair' : editMode && canEdit ? 'grab' : 'pointer',
                 }}
-                className={`absolute w-44 rounded-xl bg-white/95 dark:bg-slate-900/95 border p-2.5 shadow-xs transition-shadow z-10 ${getNodeBorder(
+                className={`absolute w-44 ${isGroup ? '' : 'h-[54px]'} rounded-xl bg-white/95 dark:bg-slate-900/95 border p-2.5 shadow-xs transition-shadow z-10 ${getNodeBorder(
                   node
                 )}`}
               >
