@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { useConfirmDelete } from '../components/common/ConfirmDeleteDialog';
@@ -73,6 +73,9 @@ const distanceToSegment = (c: TopologyPoint, p: TopologyPoint, q: TopologyPoint)
 
 /** Gap between the parallel lines of an EtherChannel */
 const MEMBER_SPACING = 4;
+
+/** Gap between separate cables that join the same two devices (not one bundle) */
+const PAIR_SPACING = 26;
 
 /** The same path shifted sideways by d pixels (mitred at the bends), for parallel EtherChannel lines. */
 const offsetPath = (path: TopologyPoint[], d: number): TopologyPoint[] => {
@@ -233,6 +236,27 @@ export const TopologyPage: React.FC = () => {
   } = useNetworkData();
   const { isAdmin, isEngineer, isViewer } = useAuth();
   const navigate = useNavigate();
+
+  // Cables between the same two devices that are not one EtherChannel (a routed uplink plus a
+  // VLAN access cable, say) are drawn side by side instead of on top of each other.
+  // The sign follows a fixed direction per pair, so a link saved the other way round lands on the same side.
+  const pairShift = useMemo(() => {
+    const groups = new Map<string, TopologyLink[]>();
+    for (const link of topologyLinks) {
+      const key = link.source < link.target ? `${link.source}|${link.target}` : `${link.target}|${link.source}`;
+      groups.set(key, [...(groups.get(key) ?? []), link]);
+    }
+    const shift = new Map<string, number>();
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const sorted = [...group].sort((x, y) => x.id.localeCompare(y.id));
+      sorted.forEach((link, index) => {
+        const side = link.source < link.target ? 1 : -1;
+        shift.set(link.id, (index - (sorted.length - 1) / 2) * PAIR_SPACING * side);
+      });
+    }
+    return shift;
+  }, [topologyLinks]);
 
   const [editMode, setEditMode] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
@@ -853,7 +877,7 @@ export const TopologyPage: React.FC = () => {
               const a = nodeCenter(sourceNode);
               const b = nodeCenter(targetNode);
               const bends = linkPoints(link);
-              const path = cablePath(a, b, link.route, bends);
+              const path = offsetPath(cablePath(a, b, link.route, bends), pairShift.get(link.id) ?? 0);
               const pathPoints = path.map(p => `${p.x},${p.y}`).join(' ');
               const middle = longestLegMiddle(path);
               const members = Math.max(1, link.members ?? 1);

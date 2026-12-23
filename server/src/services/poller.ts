@@ -693,6 +693,7 @@ const applyResult = async (
         remotePort: n.remotePort,
         remoteDeviceId: n.device!.id,
         speedMbps: speedByIf.get(n.ifIndex) ?? 0,
+        bundle: n.bundle,
       }))
   );
 

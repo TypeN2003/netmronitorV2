@@ -39,7 +39,7 @@ export interface DiscoveredDevice {
   /** Registered device whose SNMP credentials reached it (and are copied when it is added) */
   credentialsFromDeviceId: string;
   credentialsFromName: string;
-  /** Every cable it was seen on; several to the same device = EtherChannel */
+  /** Every cable it was seen on (several cables to one device are not necessarily one EtherChannel) */
   links: DiscoveredLink[];
   error?: string;
 }

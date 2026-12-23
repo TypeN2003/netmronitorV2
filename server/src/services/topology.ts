@@ -152,30 +152,46 @@ export interface ResolvedNeighbor {
   remotePort: string;
   remoteDeviceId: string;
   speedMbps: number;
-  /** Physical cables to the same neighbour (EtherChannel); set by groupParallelNeighbors */
+  /** The local Port-channel this port is a member of ("Po1"), null for a plain cable */
+  bundle?: string | null;
+  /** Physical cables in the Port-channel (EtherChannel); set by groupParallelNeighbors */
   members?: number;
 }
 
 /** "Gi3/41" before "Gi3/43" before "Gi3/5" sorts by the numbers, as a person would. */
 const byPortName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
+/** "Gi1/0/1, Gi1/0/48" -> ["Gi1/0/1", "Gi1/0/48"] */
+const portList = (ports?: string | null): string[] =>
+  (ports ?? '')
+    .split(',')
+    .map(p => p.trim())
+    .filter(Boolean);
+
 /**
  * LLDP/CDP run per physical port, so an EtherChannel of four cables shows up as four
- * neighbour rows for the same device. Fold them into one link: both ends list every member
- * port ("Gi3/41,Gi3/43,..."), in a stable order so the link isn't rewritten every poll.
+ * neighbour rows for the same device. Fold only the ports that the device itself reports as
+ * members of one Port-channel into a single link: both ends list every member port
+ * ("Gi3/41,Gi3/43,..."), in a stable order so the link isn't rewritten every poll.
+ *
+ * Two cables to the same device that are NOT in the same Port-channel (a routed uplink and a
+ * VLAN access cable, say) stay two links: counting them as one bundle drew a 2 x 1 Gbps
+ * EtherChannel on the Router - Core pair when they are separate cables.
  */
 export const groupParallelNeighbors = (neighbors: ResolvedNeighbor[]): ResolvedNeighbor[] => {
   const groups = new Map<string, ResolvedNeighbor[]>();
   for (const neighbor of neighbors) {
-    const group = groups.get(neighbor.remoteDeviceId) ?? [];
+    const key = `${neighbor.remoteDeviceId}|${neighbor.bundle ?? `cable:${neighbor.localPort}`}`;
+    const group = groups.get(key) ?? [];
     group.push(neighbor);
-    groups.set(neighbor.remoteDeviceId, group);
+    groups.set(key, group);
   }
   return [...groups.values()].map(group => {
     if (group.length === 1) return { ...group[0], members: 1 };
     const sorted = [...group].sort((a, b) => byPortName(a.localPort, b.localPort));
     return {
       remoteDeviceId: group[0].remoteDeviceId,
+      bundle: group[0].bundle ?? null,
       localPort: sorted.map(n => n.localPort).filter(Boolean).join(','),
       remotePort: sorted
         .map(n => n.remotePort)
@@ -189,16 +205,34 @@ export const groupParallelNeighbors = (neighbors: ResolvedNeighbor[]): ResolvedN
   });
 };
 
+/** A far end that still lists more ports than the neighbour reports is narrowed to what it reports. */
+const narrowPorts = (current: string | null, reported: string): string => {
+  const cur = portList(current);
+  const rep = portList(reported);
+  if (cur.length > rep.length && rep.length > 0 && rep.every(p => cur.includes(p))) return rep.join(',');
+  return current ?? '';
+};
+
+// Polls run side by side; two of them reporting the same new cable would each create it
+let linkSyncChain: Promise<void> = Promise.resolve();
+
 /**
  * Turn LLDP/CDP neighbours into Topology links with port names on both ends (ทก. 2.3.4.3).
  *
  * - Both devices must already be on the map; the poller never adds nodes by itself.
+ * - A link is one cable, or one Port-channel. Several links may join the same two nodes.
  * - An existing link keeps whatever port names a human typed; only blanks are filled,
  *   and links the poller created itself are kept current.
  * - The upper tier (lower number) becomes the source, so the line reads Core -> Distribution.
- * - Several cables to the same neighbour become one EtherChannel link (`members`).
+ * - Ports the device reports as members of one Port-channel become one EtherChannel link (`members`).
  */
-export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeighbor[]): Promise<void> => {
+export const syncDiscoveredLinks = (deviceId: string, polled: ResolvedNeighbor[]): Promise<void> => {
+  const run = linkSyncChain.then(() => syncLinksNow(deviceId, polled));
+  linkSyncChain = run.catch(() => undefined);
+  return run;
+};
+
+const syncLinksNow = async (deviceId: string, polled: ResolvedNeighbor[]): Promise<void> => {
   if (polled.length === 0) return;
   const neighbors = groupParallelNeighbors(polled);
 
@@ -210,12 +244,13 @@ export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeig
   });
   const nodeByDevice = new Map(remoteNodes.map(n => [n.deviceId as string, n]));
   const logs: LogInput[] = [];
+  const claimed = new Set<string>();
 
   for (const neighbor of neighbors) {
     const remote = nodeByDevice.get(neighbor.remoteDeviceId);
     if (!remote || remote.id === ownNode.id) continue;
 
-    const existing = await prisma.topologyLink.findFirst({
+    const candidates = await prisma.topologyLink.findMany({
       where: {
         OR: [
           { source: ownNode.id, target: remote.id },
@@ -223,8 +258,25 @@ export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeig
         ],
       },
     });
+    const ownEndOf = (link: (typeof candidates)[number]) =>
+      portList(link.source === ownNode.id ? link.sourcePort : link.targetPort);
+    const reportedHere = new Set(
+      neighbors.filter(n => n.remoteDeviceId === neighbor.remoteDeviceId).flatMap(n => portList(n.localPort))
+    );
+    const mine = portList(neighbor.localPort);
+    const free = candidates.filter(l => !claimed.has(l.id));
+
+    // 1) the link that already has one of these ports at our end
+    // 2) a link the poller made whose port at our end is no longer reported (cable moved, or an
+    //    old link that wrongly folded several cables together)
+    // 3) a link a human drew without port names
+    const existing =
+      free.find(l => ownEndOf(l).some(p => mine.includes(p))) ??
+      free.find(l => l.discovered && !ownEndOf(l).some(p => reportedHere.has(p)) && ownEndOf(l).length > 0) ??
+      free.find(l => ownEndOf(l).length === 0 && !l.sourcePort && !l.targetPort);
 
     if (existing) {
+      claimed.add(existing.id);
       const ownIsSource = existing.source === ownNode.id;
       const ownEnd = ownIsSource ? existing.sourcePort : existing.targetPort;
       const farEnd = ownIsSource ? existing.targetPort : existing.sourcePort;
@@ -234,7 +286,9 @@ export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeig
       // blank until the far switch reports for itself. Ports a human typed are never touched.
       const ownedByDiscovery = existing.discovered || (!existing.sourcePort && !existing.targetPort);
       const nextOwn = ownedByDiscovery ? neighbor.localPort || ownEnd : ownEnd || neighbor.localPort;
-      const nextFar = farEnd || neighbor.remotePort;
+      const nextFar = ownedByDiscovery
+        ? narrowPorts(farEnd, neighbor.remotePort) || neighbor.remotePort
+        : farEnd || neighbor.remotePort;
       const sourcePort = (ownIsSource ? nextOwn : nextFar) || null;
       const targetPort = (ownIsSource ? nextFar : nextOwn) || null;
 
@@ -267,7 +321,7 @@ export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeig
 
     const ownIsSource = ownNode.tier <= remote.tier;
     const linkType = linkTypeForSpeed(neighbor.speedMbps);
-    await prisma.topologyLink.create({
+    const created = await prisma.topologyLink.create({
       data: {
         id: uid('link'),
         source: ownIsSource ? ownNode.id : remote.id,
@@ -281,6 +335,7 @@ export const syncDiscoveredLinks = async (deviceId: string, polled: ResolvedNeig
         members: neighbor.members ?? 1,
       },
     });
+    claimed.add(created.id);
     logs.push({
       severity: 'Notice',
       host: ownNode.label,
